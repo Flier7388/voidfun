@@ -80,7 +80,8 @@ use crate::matrix_worker::{
     RoomOpenAction, RoomSummary, SendTextAction, SpaceRoomsAction, SpaceSummary, TimelineMessage,
 };
 use crate::theme::{
-    LOBBY_MIN_WIDTH, LOBBY_WIDTH, MEMBERS_WIDTH, RAIL_WIDTH, TIMELINE_MIN_WIDTH,
+    LOBBY_MIN_WIDTH, LOBBY_WIDTH, MEMBERS_WIDTH, PANE_SEPARATOR_WIDTH, RAIL_WIDTH,
+    TIMELINE_MIN_WIDTH,
 };
 
 live_design! {
@@ -117,7 +118,14 @@ live_design! {
         cursor: Hand
         show_bg: true
         draw_bg: {
-            color: (COLOR_SURFACE_CONTAINER)
+            // Resting fill matches the lobby pane behind it, so the
+            // inset margin is invisible until a variant changes the
+            // colour. The lobby pane is `COLOR_BG_CONTAINER` per
+            // `design/style.css`'s `.lobby` — the rows sit on that, and
+            // hover/selected are the mockup's `.room-row:hover` /
+            // `.is-active` backgrounds (`--bg-container-hover` /
+            // `--bg-container-active`).
+            color: (COLOR_BG_CONTAINER)
             border_radius: (ROOM_ROW_RADIUS)
         }
 
@@ -155,14 +163,14 @@ live_design! {
         }
     }
     RoomRowHover = <RoomRow> {
-        draw_bg: { color: (COLOR_SURFACE_CONTAINER_HOVER) }
+        draw_bg: { color: (COLOR_BG_CONTAINER_HOVER) }
     }
     RoomRowSelected = <RoomRow> {
-        draw_bg: { color: (COLOR_PRIMARY_CONTAINER) }
+        draw_bg: { color: (COLOR_BG_CONTAINER_ACTIVE) }
         name = <Label> {
             width: Fill
             draw_text: {
-                color: (COLOR_PRIMARY_ON_CONTAINER)
+                color: (COLOR_ON_CONTAINER)
                 text_style: { font_size: 11.0 }
             }
         }
@@ -378,21 +386,58 @@ live_design! {
     // view's `visible` keeps both states' colours declared here.
     RailTab = <View> {
         width: Fill, height: Fit
-        flow: Down, spacing: 3.0
-        align: {x: 0.5}
+        flow: Right
+        align: {y: 0.5}
         cursor: Hand
 
-        icon = <Icon> {
-            icon_walk: { width: 19.0, height: Fit }
-            draw_icon: {
-                color: (COLOR_ON_CONTAINER)
+        // `.rail-item::before`: a 4x24 bar against the rail's left
+        // edge, rounded on its right side, shown for the active tab
+        // only. It is always mounted and merely transparent when idle
+        // — hiding it would take its 4px out of the row and shift the
+        // circle sideways every time the active tab changed.
+        marker = <RoundedView> {
+            width: 4.0, height: 24.0
+            draw_bg: {
+                border_radius: 1.0
+                color: (COLOR_TRANSPARENT)
             }
         }
-        marker = <View> {
-            visible: false
-            width: Fill, height: 2.0
-            show_bg: true
-            draw_bg: { color: (COLOR_PRIMARY_MAIN) }
+
+        // Holds the circle centred in what is left of the rail's
+        // width, so the marker sits outside it rather than pushing it.
+        body = <View> {
+            width: Fill, height: Fit
+            flow: Down
+            align: {x: 0.5}
+
+        // `design/style.css`'s `.rail-avatar--outlined`: the icon sits
+        // in a 42px circle with a 1px rule and no fill of its own, the
+        // same circle a space or the account avatar fills with colour.
+        // Without it the rail's icons float as bare glyphs while its
+        // avatars are discs — the mockup draws one shape throughout.
+        //
+        // `border_radius` is half the visual radius (CLAUDE.md), so a
+        // 42px circle is 10.5 and not 21.0, which would collapse the
+        // quad into a diamond.
+        circle = <RoundedView> {
+            width: (RAIL_AVATAR_SIZE), height: (RAIL_AVATAR_SIZE)
+            align: {x: 0.5, y: 0.5}
+            draw_bg: {
+                border_radius: 10.5
+                color: (COLOR_BG_CONTAINER)
+                border_size: 1.0
+                border_color: (COLOR_BG_CONTAINER_LINE)
+            }
+
+            icon = <Icon> {
+                icon_walk: { width: 19.0, height: Fit }
+                draw_icon: {
+                    // `.rail-avatar` is `--on-container-dim`; the
+                    // mockup reserves full strength for the active tab.
+                    color: (COLOR_ON_CONTAINER_DIM)
+                }
+            }
+        }
         }
     }
 
@@ -400,374 +445,992 @@ live_design! {
     // middle group and for the signed-in account at its bottom. The fill
     // and initial are per-ID and therefore set from Rust
     // (`theme::avatar_color`/`initials`), since the DSL cannot hash an
-    // ID. `marker` is the same 2px underline a selected rail tab uses,
+    // ID. `marker` is the same left-edge bar a selected rail tab uses,
     // so "this space is open" reads the same way as "this tab is open".
     RailAvatar = <View> {
         width: Fill, height: Fit
-        flow: Down, spacing: 3.0
-        align: {x: 0.5}
+        flow: Right
+        align: {y: 0.5}
         cursor: Hand
 
-        avatar = <RoundedView> {
-            width: 38.0, height: 38.0
-            align: {x: 0.5, y: 0.5}
+        marker = <RoundedView> {
+            width: 4.0, height: 24.0
             draw_bg: {
-                border_radius: 9.5
-                color: (COLOR_SURFACE_CONTAINER_ACTIVE)
-            }
-
-            initial = <Label> {
-                draw_text: {
-                    color: (COLOR_BG_CONTAINER)
-                    text_style: { font_size: 13.0 }
-                }
+                border_radius: 1.0
+                color: (COLOR_TRANSPARENT)
             }
         }
-        marker = <View> {
-            visible: false
-            width: Fill, height: 2.0
-            show_bg: true
-            draw_bg: { color: (COLOR_PRIMARY_MAIN) }
-        }
-    }
-    pub HomeScreen = {{HomeScreen}} {
-        width: Fill, height: Fill
-        flow: Right
-        show_bg: true
-        draw_bg: { color: (COLOR_BG_CONTAINER) }
-
-        // Pane 1 of 3: the rail. `RAIL_WIDTH`/`LOBBY_WIDTH`/
-        // `HEADER_HEIGHT` are `design/style.css`'s own `--rail-w`,
-        // `--lobby-w` and `--header-h`.
-        rail = <View> {
-            width: (RAIL_WIDTH), height: Fill
-            flow: Down, spacing: 14.0
-            padding: {top: 14.0, bottom: 14.0, left: 4.0, right: 4.0}
-            show_bg: true
-            draw_bg: { color: (COLOR_BG_CONTAINER) }
-
-            // The top group: navigation. There are no text labels --
-            // the mockup's rail is icon-only above the space circles.
-            // `marker: {visible: true}` here, not in `RailTab`'s own
-            // definition: Home is the tab the screen starts on, and
-            // `apply_tab_state` keeps the markers in step from then on.
-            home_tab = <RailTab> {
-                icon = {
-                    draw_icon: { svg_file: dep("crate://self/resources/icons/home.svg") }
-                }
-                marker = { visible: true }
-            }
-            dm_tab = <RailTab> {
-                icon = {
-                    draw_icon: { svg_file: dep("crate://self/resources/icons/user.svg") }
-                }
-            }
-
-            // The middle group is the space list itself. A `PortalList`
-            // because the account's space count is only known at runtime.
-            // `height: Fill` is also what pins the account avatar below
-            // to the rail's bottom edge.
-            spaces_list = <PortalList> {
-                width: Fill, height: Fill
-                reuse_items: true
-
-                // `PortalList` lays items out with a spacing-0 flow of
-                // its own, so the gap between circles comes from each
-                // item's margin rather than the list's `spacing`.
-                space_avatar = <RailAvatar> { margin: {bottom: 14.0} }
-            }
-
-            // The bottom group: the signed-in account, opening Settings.
-            // Its marker is shown by `sync_rail_markers` while Settings
-            // is the active view.
-            user_avatar = <RailAvatar> {}
-        }
-
-        // Pane 2 of 3: the room list.
-        lobby = <View> {
-            width: (LOBBY_WIDTH), height: Fill
+        body = <View> {
+            width: Fill, height: Fit
             flow: Down
-            show_bg: true
-            draw_bg: { color: (COLOR_SURFACE_CONTAINER) }
+            align: {x: 0.5}
 
-            lobby_header = <View> {
-                width: Fill, height: (HEADER_HEIGHT)
-                flow: Right, spacing: 8.0
-                align: {y: 0.5}
-                padding: {left: 16.0, right: 10.0}
+            avatar = <RoundedView> {
+                width: (RAIL_AVATAR_SIZE), height: (RAIL_AVATAR_SIZE)
+                align: {x: 0.5, y: 0.5}
+                draw_bg: {
+                    border_radius: 10.5
+                    color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+                }
 
-                // Named so `sync_lobby_header` can retitle it; the
-                // pane shows rooms, direct messages, the rail's
-                // selected space, or the settings panel, and the header
-                // says which. There is no Back button: the rail keeps
-                // every space visible, so there is no space list to
-                // return to.
-                lobby_title = <Label> {
-                    width: Fill
-                    text: "Rooms"
+                initial = <Label> {
                     draw_text: {
-                        color: (COLOR_ON_CONTAINER)
-                        text_style: <THEME_FONT_BOLD> { font_size: 11.0 }
-                    }
-                }
-            }
-
-            // Starts hidden, and `set_lobby_error` is the only thing that
-            // ever shows it. `height: Fit` on a `Label` fits the *line
-            // box*, not the glyphs, so an empty label is not a
-            // zero-height one: it held a full blank line (62px with this
-            // font and padding) between the header and the room list,
-            // which read as a mysterious gap above the first room.
-            //
-            // The wrapping `View` is what carries `visible` -- makepad's
-            // `Label` has no `visible` field at all (grep `label.rs`:
-            // zero hits), so `visible: false` on the label itself and
-            // `set_visible` through a `WidgetRef` to it are both silent
-            // no-ops that leave the blank line exactly where it was.
-            error_row = <View> {
-                visible: false
-                width: Fill, height: Fit
-                error_label = <Label> {
-                    width: Fill
-                    padding: {left: 16.0, right: 16.0, bottom: 4.0}
-                    draw_text: {
-                        color: (COLOR_CRITICAL_MAIN)
-                        text_style: { font_size: 10.0 }
-                    }
-                }
-            }
-
-            // Shown when the selected tab's list is empty. Without it
-            // an empty Direct tab is a blank pane, which is exactly
-            // what a broken one looks like -- and the Direct tab will
-            // legitimately be empty for any account with no DMs, so
-            // "nothing here" has to be stated rather than implied.
-            //
-            // Same `View`-carries-`visible` construction as
-            // `error_row`, and for the same reason (header point 2).
-            empty_row = <View> {
-                visible: false
-                width: Fill, height: Fit
-                empty_label = <Label> {
-                    width: Fill
-                    padding: {left: 16.0, right: 16.0, top: 12.0}
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER_DIM)
-                        text_style: { font_size: 10.0 }
-                    }
-                }
-            }
-
-            // The list lives in a `View` because `PortalList` carries no
-            // `visible` field at all -- unlike `Label`, which is why
-            // labels are emptied rather than hidden, but with the same
-            // consequence: hiding the list itself is silently ignored.
-            // The wrapper is what the settings view toggles.
-            room_list_holder = <View> {
-                width: Fill, height: Fill
-                room_list = <PortalList> {
-                    width: Fill, height: Fill
-                    // Recycles row widgets instead of keeping one per
-                    // room forever — the point of using `PortalList` at
-                    // all.
-                    reuse_items: true
-
-                    room_row = <RoomRow> {}
-                    room_row_hover = <RoomRowHover> {}
-                    room_row_selected = <RoomRowSelected> {}
-                }
-            }
-
-            // The settings panel replaces the room list rather than
-            // sitting beside it: nothing about an account's own name and
-            // ID belongs in a list of rooms, and the pane has one job at
-            // a time. Read-only by design -- editing is a later item --
-            // so this is the avatar, the two names and the one action
-            // (logout), which now lives here alone.
-            settings_panel = <View> {
-                visible: false
-                width: Fill, height: Fill
-                flow: Down, spacing: 12.0
-                padding: {left: 16.0, right: 16.0, top: 20.0, bottom: 16.0}
-
-                // Same construction as `MemberRow`'s avatar, scaled up:
-                // `RoundedView` because `View`'s `DrawColor` has no
-                // radius, and the fill comes from `avatar_color` in
-                // Rust (the DSL cannot hash a user ID).
-                settings_avatar = <RoundedView> {
-                    width: 56.0, height: 56.0
-                    align: {x: 0.5, y: 0.5}
-                    draw_bg: {
-                        border_radius: 14.0
-                        color: (COLOR_SURFACE_CONTAINER_ACTIVE)
-                    }
-
-                    initial = <Label> {
-                        draw_text: {
-                            color: (COLOR_BG_CONTAINER)
-                            text_style: { font_size: 18.0 }
-                        }
-                    }
-                }
-                settings_name = <Label> {
-                    width: Fill
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER)
-                        text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
-                    }
-                }
-                settings_user_id = <Label> {
-                    width: Fill
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER_DIM)
-                        text_style: { font_size: 10.0 }
-                    }
-                }
-                settings_logout = <MxButton> { text: "Log out" }
-            }
-        }
-
-        // Pane 3 of 3: the open room.
-        room_view = <View> {
-            width: Fill, height: Fill
-            flow: Down
-
-            room_header = <View> {
-                width: Fill, height: (HEADER_HEIGHT)
-                flow: Down, spacing: 2.0
-                align: {y: 0.5}
-                padding: {left: 16.0, right: 16.0}
-
-                room_title = <Label> {
-                    width: Fill
-                    flow: Right
-                    text: "Select a room"
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER_DIM)
+                        // `.rail-avatar[style*="--mx"]` puts the initial
+                        // in `--surface-container` on the per-ID fill,
+                        // bold at 12px.
+                        color: (COLOR_SURFACE_CONTAINER)
                         text_style: <THEME_FONT_BOLD> { font_size: 12.0 }
                     }
                 }
+            }
+        }
+    }
+    // A rail tab for a surface that does not exist yet. The icon is
+    // faint and the cursor stays an arrow, the same way the room
+    // header's search/pins/call controls are marked: it draws, so the
+    // rail has the mockup's shape, but it never pretends to respond.
+    // Each becomes a live `RailTab` together with the surface it opens.
+    RailTabInert = <RailTab> {
+        cursor: Default
+        body = { circle = {
+            icon = {
+                draw_icon: { color: (COLOR_ON_CONTAINER_FAINT) }
+            }
+        } }
+    }
 
-                // The topic is a smaller second line under the name.
-                // `visible` lives on this wrapper, not on the label:
-                // `Label` has no such field at all, and a hidden-but-
-                // mounted label would still occupy its line box because
-                // `height: Fit` fits the line, not the glyphs. Hiding the
-                // wrapper removes the row from the Down flow entirely,
-                // so a topicless room keeps the header at name height.
+    // `.dialog__nav-item`: one row of the settings dialog's section
+    // list. Live rows override `cursor` and their colours; the ones
+    // whose section does not exist keep the dim label and an arrow.
+    SettingsNavItem = <RoundedView> {
+        width: Fill, height: Fit
+        padding: {left: 12.0, right: 12.0, top: 9.0, bottom: 9.0}
+        cursor: Hand
+        draw_bg: {
+            border_radius: 2.0
+            color: (COLOR_BG_CONTAINER)
+        }
+        nav_label = <Label> {
+            text: "Account"
+            draw_text: {
+                color: (COLOR_ON_CONTAINER_DIM)
+                text_style: { font_size: 11.0 }
+            }
+        }
+    }
+
+    // `design/style.css`'s `.rail-sep`: a 32px hairline that separates
+    // the rail's groups from each other.
+    RailGroupSep = <View> {
+        width: (RAIL_SEPARATOR_WIDTH), height: 1.0
+        margin: {top: 2.0, bottom: 2.0}
+        show_bg: true
+        draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+    }
+
+    pub HomeScreen = {{HomeScreen}} {
+        width: Fill, height: Fill
+        // `Overlay`, not `Right`: the panes are one child of it and the
+        // settings dialog another, drawn on top rather than beside.
+        flow: Overlay
+        show_bg: true
+        draw_bg: { color: (COLOR_BG_CONTAINER) }
+
+        // The three panes, in one layer: the rail, the lobby, the
+        // open room and the member drawer, in that order. Wrapped
+        // because the root is an `Overlay` -- the settings dialog is
+        // a sibling of this row and draws over it, and a `Modal` left
+        // in a `Right` flow takes width from the panes instead.
+        panes = <View> {
+            width: Fill, height: Fill
+            flow: Right
+
+            // Pane 1 of 3: the rail. `RAIL_WIDTH`/`LOBBY_WIDTH`/
+            // `HEADER_HEIGHT` are `design/style.css`'s own `--rail-w`,
+            // `--lobby-w` and `--header-h`.
+            rail = <View> {
+                width: (RAIL_WIDTH), height: Fill
+                // `.rail-stack`'s own `gap` is 8px, and its `padding` and
+                // `.rail__scroll`'s `padding-top` put 10-18px at the ends.
+                flow: Down, spacing: (RAIL_ITEM_SPACING)
+                padding: {top: 14.0, bottom: 14.0, left: 4.0, right: 4.0}
+                show_bg: true
+                draw_bg: { color: (COLOR_BG_CONTAINER) }
+
+                // The top group: navigation. There are no text labels --
+                // the mockup's rail is icon-only above the space circles.
+                // Home carries the active colours here, not in `RailTab`'s
+                // own definition: it is the tab the screen starts on, and
+                // `sync_rail_markers` keeps every tab in step from then on.
+                home_tab = <RailTab> {
+                    marker = { draw_bg: { color: (COLOR_PRIMARY_MAIN) } }
+                    body = { circle = {
+                        draw_bg: { color: (COLOR_BG_CONTAINER_HOVER) }
+                        icon = {
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/home.svg")
+                                color: (COLOR_PRIMARY_MAIN)
+                            }
+                        }
+                    } }
+                }
+                dm_tab = <RailTab> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/user.svg") }
+                        }
+                    } }
+                }
+
+                // The middle group is the space list itself. Its height is
+                // set from Rust (`sync_rail_spaces_height`) rather than
+                // filled, because the mockup puts Explore and Add Space
+                // directly under the last space: a list that filled the
+                // rail would push them to its foot.
+                spaces_list = <PortalList> {
+                    width: Fill, height: 0.0
+                    reuse_items: true
+
+                    // `PortalList` lays items out with a spacing-0 flow of
+                    // its own, so the gap between circles comes from each
+                    // item's margin rather than the list's `spacing`.
+                    space_avatar = <RailAvatar> { margin: {bottom: (RAIL_ITEM_SPACING)} }
+                }
+
+                <RailGroupSep> {}
+
+                // Explore and Add Space, the mockup's third group. Both are
+                // 0.6.0 surfaces, so both are drawn inert for now.
+                explore_tab = <RailTabInert> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/compass.svg") }
+                        }
+                    } }
+                }
+                create_space_tab = <RailTabInert> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/plus.svg") }
+                        }
+                    } }
+                }
+
+                // What pins the bottom group to the rail's foot, the way
+                // the mockup's `.rail__scroll` does with `flex: 1`.
+                rail_spacer = <View> { width: Fill, height: Fill }
+
+                <RailGroupSep> {}
+
+                // The bottom group: feedback, global search and the inbox —
+                // none of which have a surface yet — and then the signed-in
+                // account, which does. The account's marker is shown by
+                // `sync_rail_markers` while Settings is the active view.
+                feedback_tab = <RailTabInert> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/star.svg") }
+                        }
+                    } }
+                }
+                search_tab = <RailTabInert> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/search.svg") }
+                        }
+                    } }
+                }
+                inbox_tab = <RailTabInert> {
+                    body = { circle = {
+                        icon = {
+                            draw_icon: { svg_file: dep("crate://self/resources/icons/inbox.svg") }
+                        }
+                    } }
+                }
+                user_avatar = <RailAvatar> {
+                    body = { avatar = {
+                        initial = {
+                            // `.rail-avatar--user` is the one rail circle
+                            // the mockup sets larger, at 15px.
+                            draw_text: { text_style: { font_size: 15.0 } }
+                        }
+                    } }
+                }
+            }
+
+            // The mockup separates every pane with a 1px border; Makepad
+            // has no single-side border on a `View`, so each boundary is a
+            // 1px-wide `View` of its own in this root flow. `pane_layout`
+            // counts these in its width budget (see `PANE_SEPARATOR_WIDTH`).
+            rail_sep = <View> {
+                width: (PANE_SEPARATOR_WIDTH), height: Fill
+                show_bg: true
+                draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+            }
+
+            // Pane 2 of 3: the room list.
+            lobby = <View> {
+                width: (LOBBY_WIDTH), height: Fill
+                flow: Down
+                show_bg: true
+                // `design/style.css`'s `.lobby` is `--bg-container`, not
+                // `--surface-container` — the lobby is the same colour as
+                // the rail, and the rail/lobby boundary is the separator
+                // above, not a colour change.
+                draw_bg: { color: (COLOR_BG_CONTAINER) }
+
+                lobby_header = <View> {
+                    width: Fill, height: (HEADER_HEIGHT)
+                    flow: Right, spacing: 8.0
+                    align: {y: 0.5}
+                    padding: {left: 16.0, right: 10.0}
+
+                    // Named so `sync_lobby_header` can retitle it; the
+                    // pane shows rooms, direct messages, the rail's
+                    // selected space, or the settings panel, and the header
+                    // says which. There is no Back button: the rail keeps
+                    // every space visible, so there is no space list to
+                    // return to.
+                    lobby_title = <Label> {
+                        width: Fill
+                        // Home's title, because Home is the tab the screen
+                        // starts on and `sync_lobby_header` only runs on a
+                        // change. Same reasoning as the rail marker below.
+                        text: "Home"
+                        draw_text: {
+                            color: (COLOR_ON_CONTAINER)
+                            text_style: <THEME_FONT_BOLD> { font_size: 11.0 }
+                        }
+                    }
+                }
+
+                // `design/style.css`'s `.lobby-cat-btn`: the collapsible
+                // heading the mockup groups rooms under. A chevron that
+                // points down when the group is open and right when it is
+                // shut, then the label in small bold uppercase.
                 //
-                // `flow: Right` on the label turns off word wrap, so a
-                // long topic stays on one clipped line instead of
-                // wrapping into the timeline below. The label's own
-                // `clip_x` keeps it inside the header width.
-                room_topic_row = <View> {
+                // Two chevrons rather than one with a swapped `svg_file`:
+                // the icon source is a compile-time `dep()`, and `Icon`
+                // has no `visible` of its own, so each direction is its
+                // own `Icon` inside its own `View` and
+                // `sync_lobby_category` picks which `View` is mounted.
+                //
+                // Hidden on the Direct tab, which the mockup lists without
+                // a heading, and on Settings, which is not a list at all.
+                lobby_category = <View> {
+                    // Mounted from the start: Home is the opening tab and
+                    // the mockup groups it. `sync_lobby_category` takes
+                    // over on the first tab change.
+                    width: Fit, height: Fit
+                    flow: Right, spacing: 6.0
+                    align: {y: 0.5}
+                    cursor: Hand
+                    margin: {left: 12.0, top: 4.0, bottom: 2.0}
+                    padding: {left: 8.0, right: 12.0, top: 6.0, bottom: 6.0}
+
+                    category_chevron_down = <View> {
+                        width: Fit, height: Fit
+                        <Icon> {
+                            icon_walk: { width: 13.0, height: Fit }
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/chevron-down.svg")
+                                color: (COLOR_ON_CONTAINER_DIM)
+                            }
+                        }
+                    }
+                    category_chevron_right = <View> {
+                        visible: false
+                        width: Fit, height: Fit
+                        <Icon> {
+                            icon_walk: { width: 13.0, height: Fit }
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/chevron-right.svg")
+                                color: (COLOR_ON_CONTAINER_DIM)
+                            }
+                        }
+                    }
+                    category_label = <Label> {
+                        // `.lobby-cat-btn` is `text-transform: uppercase`;
+                        // Makepad has no such property, so the text is
+                        // written the way it is drawn.
+                        text: "ROOMS"
+                        draw_text: {
+                            color: (COLOR_ON_CONTAINER_DIM)
+                            text_style: <THEME_FONT_BOLD> { font_size: 9.0 }
+                        }
+                    }
+                }
+
+                // Starts hidden, and `set_lobby_error` is the only thing that
+                // ever shows it. `height: Fit` on a `Label` fits the *line
+                // box*, not the glyphs, so an empty label is not a
+                // zero-height one: it held a full blank line (62px with this
+                // font and padding) between the header and the room list,
+                // which read as a mysterious gap above the first room.
+                //
+                // The wrapping `View` is what carries `visible` -- makepad's
+                // `Label` has no `visible` field at all (grep `label.rs`:
+                // zero hits), so `visible: false` on the label itself and
+                // `set_visible` through a `WidgetRef` to it are both silent
+                // no-ops that leave the blank line exactly where it was.
+                error_row = <View> {
                     visible: false
                     width: Fill, height: Fit
-                    room_topic = <Label> {
+                    error_label = <Label> {
                         width: Fill
-                        flow: Right
+                        padding: {left: 16.0, right: 16.0, bottom: 4.0}
+                        draw_text: {
+                            color: (COLOR_CRITICAL_MAIN)
+                            text_style: { font_size: 10.0 }
+                        }
+                    }
+                }
+
+                // Shown when the selected tab's list is empty. Without it
+                // an empty Direct tab is a blank pane, which is exactly
+                // what a broken one looks like -- and the Direct tab will
+                // legitimately be empty for any account with no DMs, so
+                // "nothing here" has to be stated rather than implied.
+                //
+                // Same `View`-carries-`visible` construction as
+                // `error_row`, and for the same reason (header point 2).
+                empty_row = <View> {
+                    visible: false
+                    width: Fill, height: Fit
+                    empty_label = <Label> {
+                        width: Fill
+                        padding: {left: 16.0, right: 16.0, top: 12.0}
                         draw_text: {
                             color: (COLOR_ON_CONTAINER_DIM)
                             text_style: { font_size: 10.0 }
                         }
                     }
                 }
+
+                // The list lives in a `View` because `PortalList` carries no
+                // `visible` field at all -- unlike `Label`, which is why
+                // labels are emptied rather than hidden, but with the same
+                // consequence: hiding the list itself is silently ignored.
+                // The wrapper is what the settings view toggles.
+                room_list_holder = <View> {
+                    width: Fill, height: Fill
+                    room_list = <PortalList> {
+                        width: Fill, height: Fill
+                        // Recycles row widgets instead of keeping one per
+                        // room forever — the point of using `PortalList` at
+                        // all.
+                        reuse_items: true
+
+                        room_row = <RoomRow> {}
+                        room_row_hover = <RoomRowHover> {}
+                        room_row_selected = <RoomRowSelected> {}
+                    }
+                }
+
+                // The settings panel replaces the room list rather than
+                // sitting beside it: nothing about an account's own name and
+                // ID belongs in a list of rooms, and the pane has one job at
+                // a time. Read-only by design -- editing is a later item --
+                // so this is the avatar, the two names and the one action
+                // (logout), which now lives here alone.
             }
 
-            timeline = <PortalList> {
-                width: Fill, height: Fill
-                reuse_items: true
-                // Stick to the newest message as the timeline grows,
-                // which is what a chat log should do and what the
-                // fixed-slot version could not do at all.
-                auto_tail: true
-
-                message_row = <MessageRow> {}
-                message_row_continuation = <MessageRowContinuation> {}
-                message_row_day_header = <MessageRowDayHeader> {}
-            }
-
-            composer = <View> {
-                width: Fill, height: Fit
-                flow: Right, spacing: 8.0
-                padding: 10.0
+            lobby_sep = <View> {
+                width: (PANE_SEPARATOR_WIDTH), height: Fill
                 show_bg: true
+                draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+            }
+
+            // Pane 3 of 3: the open room.
+            room_view = <View> {
+                width: Fill, height: Fill
+                flow: Down
+                show_bg: true
+                // `design/style.css`'s `.room` is `--surface-container`:
+                // the timeline pane is the one raised surface, and the
+                // header hairline, the composer and the messages all sit
+                // on it.
+                draw_bg: { color: (COLOR_SURFACE_CONTAINER) }
+
+                // The mockup's `.room__header`: avatar, name/topic column,
+                // then the control cluster — a horizontal row, centred.
+                room_header = <View> {
+                    width: Fill, height: (HEADER_HEIGHT)
+                    flow: Right, spacing: 12.0
+                    align: {y: 0.5}
+                    padding: {left: 16.0, right: 16.0}
+
+                    // The mockup's `.room__avatar`: a 36px circle. A room
+                    // carries the `#` sigil on `--secondary-container`; a
+                    // DM carries the other user's initial on their
+                    // `colorMXID` colour — set from Rust, because the DSL
+                    // cannot hash a room ID. Two sibling widgets rather
+                    // than one with a hidden child: `Icon` has no
+                    // `visible` and an emptied `Label` still reserves its
+                    // line box, so each state is its own widget and
+                    // `show_room_avatar` picks which one is visible.
+                    room_avatar_holder = <View> {
+                        visible: false
+                        width: Fit, height: Fit
+
+                        room_avatar_hash = <RoundedView> {
+                            width: 36.0, height: 36.0
+                            align: {x: 0.5, y: 0.5}
+                            draw_bg: {
+                                // `border_radius` is HALF the visual radius
+                                // (CLAUDE.md): a 36px circle needs 9.0, not
+                                // 18.0 — 18.0 degenerates into a diamond.
+                                border_radius: 9.0
+                                color: (COLOR_SECONDARY_CONTAINER)
+                            }
+                            // The mockup sizes this icon at 17px
+                            // (`.room__avatar .icon`), not the generic 19.
+                            room_avatar_hash_icon = <Icon> {
+                                icon_walk: { width: 17.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/hash.svg")
+                                    color: (COLOR_SECONDARY_ON_CONTAINER)
+                                }
+                            }
+                        }
+
+                        room_avatar_dm = <RoundedView> {
+                            visible: false
+                            width: 36.0, height: 36.0
+                            align: {x: 0.5, y: 0.5}
+                            draw_bg: {
+                                border_radius: 9.0
+                                // Overwritten from Rust with the DM's
+                                // avatar colour; the DSL value is only the
+                                // resting default the room state reuses.
+                                color: (COLOR_SECONDARY_CONTAINER)
+                            }
+                            room_avatar_dm_initial = <Label> {
+                                draw_text: {
+                                    color: (COLOR_BG_CONTAINER)
+                                    text_style: { font_size: 12.0 }
+                                }
+                            }
+                        }
+                    }
+
+                    room_title_block = <View> {
+                        width: Fill, height: Fit
+                        flow: Down, spacing: 2.0
+
+                        room_title = <Label> {
+                            width: Fill
+                            flow: Right
+                            text: "Select a room"
+                            draw_text: {
+                                // `.room__name` inherits the body colour
+                                // (`--on-container`), not the dim one — the
+                                // name is the loudest thing in the header.
+                                color: (COLOR_ON_CONTAINER)
+                                text_style: <THEME_FONT_BOLD> { font_size: 12.0 }
+                            }
+                        }
+
+                        // The topic is a smaller second line under the name.
+                        // `visible` lives on this wrapper, not on the label:
+                        // `Label` has no such field at all, and a hidden-but-
+                        // mounted label would still occupy its line box because
+                        // `height: Fit` fits the line, not the glyphs. Hiding the
+                        // wrapper removes the row from the Down flow entirely,
+                        // so a topicless room keeps the header at name height.
+                        //
+                        // `flow: Right` on the label turns off word wrap, so a
+                        // long topic stays on one clipped line instead of
+                        // wrapping into the timeline below. The label's own
+                        // `clip_x` keeps it inside the header width.
+                        room_topic_row = <View> {
+                            visible: false
+                            width: Fill, height: Fit
+                            room_topic = <Label> {
+                                width: Fill
+                                flow: Right
+                                draw_text: {
+                                    color: (COLOR_ON_CONTAINER_DIM)
+                                    text_style: { font_size: 10.0 }
+                                }
+                            }
+                        }
+                    }
+
+                    // The mockup's five header controls. Only the members
+                    // toggle is wired (it shows/hides the drawer); search
+                    // (a 0.4.0+ feature), pins (backlog), call (0.8.0) and
+                    // the room menu (0.6.0) are marked, not fake: their
+                    // icons sit at `--on-container-faint` and the wrapping
+                    // views carry no cursor, so they draw but never respond
+                    // — an inert control reads as "not ready", which is the
+                    // honest state. Each becomes live together with the
+                    // surface it opens.
+                    room_actions = <View> {
+                        visible: false
+                        width: Fit, height: Fill
+                        flow: Right, spacing: 2.0
+                        align: {y: 0.5}
+
+                        header_search_btn = <View> {
+                            width: 36.0, height: 36.0
+                            // A cursor spec is what makes a `View` report hover at
+                            // all; the arrow is already the default, so this marks
+                            // nothing visually and only lets the Soon tip fire.
+                            cursor: Default
+                            align: {x: 0.5, y: 0.5}
+                            search_icon = <Icon> {
+                                icon_walk: { width: 19.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/search.svg")
+                                    color: (COLOR_ON_CONTAINER_FAINT)
+                                }
+                            }
+                        }
+                        header_pin_btn = <View> {
+                            width: 36.0, height: 36.0
+                            // A cursor spec is what makes a `View` report hover at
+                            // all; the arrow is already the default, so this marks
+                            // nothing visually and only lets the Soon tip fire.
+                            cursor: Default
+                            align: {x: 0.5, y: 0.5}
+                            pin_icon = <Icon> {
+                                icon_walk: { width: 19.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/pin.svg")
+                                    color: (COLOR_ON_CONTAINER_FAINT)
+                                }
+                            }
+                        }
+                        header_call_btn = <View> {
+                            width: 36.0, height: 36.0
+                            // A cursor spec is what makes a `View` report hover at
+                            // all; the arrow is already the default, so this marks
+                            // nothing visually and only lets the Soon tip fire.
+                            cursor: Default
+                            align: {x: 0.5, y: 0.5}
+                            call_icon = <Icon> {
+                                icon_walk: { width: 19.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/phone.svg")
+                                    color: (COLOR_ON_CONTAINER_FAINT)
+                                }
+                            }
+                        }
+                        // The one live control: tap toggles the member
+                        // drawer. A `View` with `cursor: Hand`, not the
+                        // `Icon` itself — `Icon` reports no input at all
+                        // (same trap as `RailTab`).
+                        members_btn = <RoundedView> {
+                            width: 36.0, height: 36.0
+                            align: {x: 0.5, y: 0.5}
+                            cursor: Hand
+                            show_bg: true
+                            // The mockup's `.icon-btn` is an 8px-radius
+                            // square that only shows its fill on hover, so
+                            // the resting colour is the pane's own surface
+                            // and `hover_icon_btn` swaps it. 8px visual
+                            // needs 2.0: `border_radius` is half the radius
+                            // (CLAUDE.md).
+                            draw_bg: {
+                                border_radius: 2.0
+                                color: (COLOR_SURFACE_CONTAINER)
+                            }
+                            members_icon = <Icon> {
+                                icon_walk: { width: 19.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/user.svg")
+                                    color: (COLOR_ON_CONTAINER_DIM)
+                                }
+                            }
+                        }
+                        room_menu_btn = <View> {
+                            width: 36.0, height: 36.0
+                            // A cursor spec is what makes a `View` report hover at
+                            // all; the arrow is already the default, so this marks
+                            // nothing visually and only lets the Soon tip fire.
+                            cursor: Default
+                            align: {x: 0.5, y: 0.5}
+                            menu_icon = <Icon> {
+                                icon_walk: { width: 19.0, height: Fit }
+                                draw_icon: {
+                                    svg_file: dep("crate://self/resources/icons/dots.svg")
+                                    color: (COLOR_ON_CONTAINER_FAINT)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // The mockup's header border (`.room__header` carries a
+                // `border-bottom`): a 1px rule between header and timeline.
+                room_header_line = <View> {
+                    width: Fill, height: 1.0
+                    show_bg: true
+                    draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+                }
+
+                timeline = <PortalList> {
+                    width: Fill, height: Fill
+                    reuse_items: true
+                    // Stick to the newest message as the timeline grows,
+                    // which is what a chat log should do and what the
+                    // fixed-slot version could not do at all.
+                    auto_tail: true
+
+                    message_row = <MessageRow> {}
+                    message_row_continuation = <MessageRowContinuation> {}
+                    message_row_day_header = <MessageRowDayHeader> {}
+                }
+
+                // The mockup's `.composer`: attach, the message box, emoji,
+                // send. No background of its own — it sits on the room's
+                // surface like the mockup's does. The mockup bottom-aligns
+                // the row (`align-items: flex-end`); this centres instead,
+                // which is visually identical for the single-line input
+                // Makepad's `TextInput` is, and is the alignment pattern
+                // the rest of the app already proves out.
+                composer = <View> {
+                    width: Fill, height: Fit
+                    flow: Right, spacing: 6.0
+                    align: {y: 0.5}
+                    padding: {left: 16.0, right: 16.0, top: 8.0, bottom: 16.0}
+
+                    // Attach is marked, not fake: media is 0.7.0. Faint
+                    // icon, no cursor, inert — the same marking language
+                    // as the header's not-yet-live controls.
+                    attach_btn = <View> {
+                        width: 36.0, height: 36.0
+                        // A cursor spec is what makes a `View` report hover at
+                        // all; the arrow is already the default, so this marks
+                        // nothing visually and only lets the Soon tip fire.
+                        cursor: Default
+                        align: {x: 0.5, y: 0.5}
+                        attach_icon = <Icon> {
+                            icon_walk: { width: 19.0, height: Fit }
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/paperclip.svg")
+                                color: (COLOR_ON_CONTAINER_FAINT)
+                            }
+                        }
+                    }
+                    message_input = <MxTextInput> {
+                        width: Fill, height: Fit
+                        // Taller than the login fields: the mockup's
+                        // `.composer__box` is a 48px-tall box, not a
+                        // single-line field.
+                        padding: {left: 14.0, right: 14.0, top: 13.0, bottom: 13.0}
+                        empty_text: "Message"
+                    }
+                    // Both live buttons: emoji appends the mockup's own
+                    // insert (🙂, `design/script.js`'s `emojiBtn`), send
+                    // submits. A `View` with `cursor: Hand` each, because
+                    // `Icon` reports no input (the `RailTab` trap).
+                    emoji_btn = <RoundedView> {
+                        width: 36.0, height: 36.0
+                        align: {x: 0.5, y: 0.5}
+                        cursor: Hand
+                        show_bg: true
+                        draw_bg: {
+                            border_radius: 2.0
+                            color: (COLOR_SURFACE_CONTAINER)
+                        }
+                        emoji_icon = <Icon> {
+                            icon_walk: { width: 19.0, height: Fit }
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/smile.svg")
+                                color: (COLOR_ON_CONTAINER_DIM)
+                            }
+                        }
+                    }
+                    send_btn = <RoundedView> {
+                        width: 36.0, height: 36.0
+                        align: {x: 0.5, y: 0.5}
+                        cursor: Hand
+                        show_bg: true
+                        draw_bg: {
+                            border_radius: 2.0
+                            color: (COLOR_SURFACE_CONTAINER)
+                        }
+                        send_icon = <Icon> {
+                            icon_walk: { width: 19.0, height: Fit }
+                            draw_icon: {
+                                svg_file: dep("crate://self/resources/icons/send.svg")
+                                color: (COLOR_ON_CONTAINER_DIM)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Pane 4: the member drawer. Starts hidden and is shown only
+            // once a room is open -- with no room there is nothing to list,
+            // and the drawer must not read as an empty frame around a
+            // hypothetical list. `open_room`/`reset` and the fetch actions
+            // drive `sync_members_drawer`.
+            //
+            // `members_sep` is its border (the mockup's `.members` carries
+            // `border-left`) and hides with it — a visible separator with
+            // no pane behind it would draw a line down nothing.
+            members_sep = <View> {
+                visible: false
+                width: (PANE_SEPARATOR_WIDTH), height: Fill
+                show_bg: true
+                draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+            }
+            members_drawer = <View> {
+                visible: false
+                width: (MEMBERS_WIDTH), height: Fill
+                flow: Down
+                show_bg: true
+                // `.members` is `--bg-container`, like the rail and lobby.
                 draw_bg: { color: (COLOR_BG_CONTAINER) }
 
-                message_input = <MxTextInput> {
-                    width: Fill, height: Fit
-                    empty_text: "Message"
+                members_header = <View> {
+                    width: Fill, height: (HEADER_HEIGHT)
+                    align: {y: 0.5}
+                    padding: {left: 16.0, right: 16.0}
+
+                    members_title = <Label> {
+                        width: Fill
+                        // The mockup's drawer header reads "People".
+                        text: "People"
+                        draw_text: {
+                            color: (COLOR_ON_CONTAINER)
+                            text_style: <THEME_FONT_BOLD> { font_size: 11.0 }
+                        }
+                    }
                 }
-                send_button = <MxButtonPrimary> { text: "Send" }
+
+                // Same `View`-carries-`visible` construction as the lobby's
+                // error row, for the same reason (`Label` has no `visible`).
+                members_error_row = <View> {
+                    visible: false
+                    width: Fill, height: Fit
+                    members_error_label = <Label> {
+                        width: Fill
+                        padding: {left: 16.0, right: 16.0, bottom: 4.0}
+                        draw_text: {
+                            color: (COLOR_CRITICAL_MAIN)
+                            text_style: { font_size: 10.0 }
+                        }
+                    }
+                }
+
+                // Loading / "no members" line. Also a wrapped `Label`, same
+                // as the error row.
+                members_empty_row = <View> {
+                    visible: false
+                    width: Fill, height: Fit
+                    members_empty_label = <Label> {
+                        width: Fill
+                        padding: {left: 16.0, right: 16.0, top: 12.0}
+                        draw_text: {
+                            color: (COLOR_ON_CONTAINER_DIM)
+                            text_style: { font_size: 10.0 }
+                        }
+                    }
+                }
+
+                // One `PortalList` over the precomputed entry rows: group
+                // headings and members share an index space, so the layout
+                // need not guess how many headers a given snapshot has.
+                members_list = <PortalList> {
+                    width: Fill, height: Fill
+                    reuse_items: true
+
+                    member_group = <MemberGroupHeader> {}
+                    member_row = <MemberRow> {}
+                }
             }
         }
 
-        // Pane 4: the member drawer. Starts hidden and is shown only
-        // once a room is open -- with no room there is nothing to list,
-        // and the drawer must not read as an empty frame around a
-        // hypothetical list. `open_room`/`reset` and the fetch actions
-        // drive `sync_members_drawer`.
-        members_drawer = <View> {
-            visible: false
-            width: (MEMBERS_WIDTH), height: Fill
-            flow: Down
-            show_bg: true
-            draw_bg: { color: (COLOR_SURFACE_CONTAINER) }
-
-            members_header = <View> {
-                width: Fill, height: (HEADER_HEIGHT)
-                align: {y: 0.5}
-                padding: {left: 16.0, right: 16.0}
-
-                members_title = <Label> {
-                    width: Fill
-                    text: "Members"
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER)
-                        text_style: <THEME_FONT_BOLD> { font_size: 11.0 }
-                    }
-                }
-            }
-
-            // Same `View`-carries-`visible` construction as the lobby's
-            // error row, for the same reason (`Label` has no `visible`).
-            members_error_row = <View> {
-                visible: false
-                width: Fill, height: Fit
-                members_error_label = <Label> {
-                    width: Fill
-                    padding: {left: 16.0, right: 16.0, bottom: 4.0}
-                    draw_text: {
-                        color: (COLOR_CRITICAL_MAIN)
-                        text_style: { font_size: 10.0 }
-                    }
-                }
-            }
-
-            // Loading / "no members" line. Also a wrapped `Label`, same
-            // as the error row.
-            members_empty_row = <View> {
-                visible: false
-                width: Fill, height: Fit
-                members_empty_label = <Label> {
-                    width: Fill
-                    padding: {left: 16.0, right: 16.0, top: 12.0}
-                    draw_text: {
-                        color: (COLOR_ON_CONTAINER_DIM)
-                        text_style: { font_size: 10.0 }
-                    }
-                }
-            }
-
-            // One `PortalList` over the precomputed entry rows: group
-            // headings and members share an index space, so the layout
-            // need not guess how many headers a given snapshot has.
-            members_list = <PortalList> {
+        // The mockup's settings dialog (`#settingsOverlay`): a scrim
+        // over the whole window with a panel centred in it, rather
+        // than the pane swap this started as.
+        //
+        // Makepad's own `Modal`, not a hand-rolled overlay. It draws
+        // into an overlay draw list, which is what lets it cover the
+        // panes instead of being laid out beside them — an absolutely
+        // positioned `View` in this root flow covered the lobby only
+        // and clipped the dialog. It also sweep-locks the window, so
+        // clicks cannot fall through to the panes behind, and closes
+        // itself on Escape or a click outside the panel.
+        settings_modal = <Modal> {
+            bg_view: <View> {
                 width: Fill, height: Fill
-                reuse_items: true
+                show_bg: true
+                draw_bg: {
+                    // `.overlay` is `rgba(0,0,0,0.6)`; the widget's
+                    // own default is 0.7.
+                    fn pixel(self) -> vec4 {
+                        return vec4(0.0, 0.0, 0.0, 0.6)
+                    }
+                }
+            }
 
-                member_group = <MemberGroupHeader> {}
-                member_row = <MemberRow> {}
+            content: <View> {
+                width: Fit, height: Fit
+                flow: Overlay
+
+                settings_dialog = <RoundedView> {
+                    width: 560.0, height: 330.0
+                    flow: Right
+                    cursor: Default
+                    draw_bg: {
+                        // `.dialog` is 14px; half the visual radius.
+                        border_radius: 3.5
+                        color: (COLOR_SURFACE_CONTAINER)
+                    }
+
+                    // `.dialog__nav`: the section list, on the darker
+                    // surface, with Logout parted from it by a rule.
+                    settings_nav = <View> {
+                        width: 168.0, height: Fill
+                        flow: Down, spacing: 2.0
+                        padding: {left: 10.0, right: 10.0, top: 14.0, bottom: 14.0}
+                        show_bg: true
+                        draw_bg: { color: (COLOR_BG_CONTAINER) }
+
+                        nav_account = <SettingsNavItem> {
+                            show_bg: true
+                            draw_bg: { color: (COLOR_BG_CONTAINER_ACTIVE) }
+                            nav_label = { draw_text: { color: (COLOR_ON_CONTAINER) } }
+                        }
+                        // The other three sections are drawn and inert,
+                        // the same marking the rail and room header
+                        // use. Each raises the Soon tip on hover.
+                        nav_appearance = <SettingsNavItem> {
+                            cursor: Default
+                            nav_label = { text: "Appearance" }
+                        }
+                        nav_notifications = <SettingsNavItem> {
+                            cursor: Default
+                            nav_label = { text: "Notifications" }
+                        }
+                        nav_voice = <SettingsNavItem> {
+                            cursor: Default
+                            nav_label = { text: "Voice & Video" }
+                        }
+
+                        <View> {
+                            width: Fill, height: 1.0
+                            margin: {top: 8.0, bottom: 8.0, left: 4.0, right: 4.0}
+                            show_bg: true
+                            draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
+                        }
+
+                        // The one destructive control, kept as a real
+                        // button rather than a nav row so it stays
+                        // unmistakable.
+                        settings_logout = <MxButton> { text: "Log out" }
+                    }
+
+                    // `.dialog__content`: the account itself, with the
+                    // close control in its top-right corner.
+                    settings_content = <View> {
+                        width: Fill, height: Fill
+                        flow: Down, spacing: 10.0
+                        padding: {left: 24.0, right: 16.0, top: 16.0, bottom: 24.0}
+
+                        settings_content_head = <View> {
+                            width: Fill, height: Fit
+                            flow: Right
+                            align: {y: 0.5}
+
+                            settings_heading = <Label> {
+                                width: Fill
+                                text: "Account"
+                                draw_text: {
+                                    color: (COLOR_ON_CONTAINER)
+                                    text_style: <THEME_FONT_BOLD> { font_size: 14.0 }
+                                }
+                            }
+                            settings_close_btn = <RoundedView> {
+                                width: 36.0, height: 36.0
+                                align: {x: 0.5, y: 0.5}
+                                cursor: Hand
+                                show_bg: true
+                                draw_bg: {
+                                    border_radius: 2.0
+                                    color: (COLOR_SURFACE_CONTAINER)
+                                }
+                                settings_close_icon = <Icon> {
+                                    icon_walk: { width: 19.0, height: Fit }
+                                    draw_icon: {
+                                        svg_file: dep("crate://self/resources/icons/x.svg")
+                                        color: (COLOR_ON_CONTAINER_DIM)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Same construction as `MemberRow`'s avatar,
+                        // scaled up: `RoundedView` because `View`'s
+                        // `DrawColor` has no radius, and the fill comes
+                        // from `avatar_color` in Rust (the DSL cannot
+                        // hash a user ID).
+                        settings_avatar = <RoundedView> {
+                            width: 56.0, height: 56.0
+                            align: {x: 0.5, y: 0.5}
+                            margin: {top: 8.0}
+                            draw_bg: {
+                                border_radius: 14.0
+                                color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+                            }
+
+                            initial = <Label> {
+                                draw_text: {
+                                    color: (COLOR_BG_CONTAINER)
+                                    text_style: { font_size: 18.0 }
+                                }
+                            }
+                        }
+                        settings_name = <Label> {
+                            width: Fill
+                            draw_text: {
+                                color: (COLOR_ON_CONTAINER)
+                                text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
+                            }
+                        }
+                        settings_user_id = <Label> {
+                            width: Fill
+                            draw_text: {
+                                color: (COLOR_ON_CONTAINER_DIM)
+                                text_style: { font_size: 10.0 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The tooltip the mockup hangs off every control (`data-tip`),
+        // here carrying one word for the controls that are drawn but
+        // not built yet. Hovering one says so instead of leaving the
+        // user to work out why nothing happened.
+        //
+        // Last in the root flow and positioned absolutely, so it is
+        // drawn over the panes rather than taking space between them.
+        // `abs_pos` is set from Rust against the hovered control's own
+        // rect, which the hover event carries -- anchoring to the
+        // control rather than to the pointer keeps it still while the
+        // pointer moves inside the button.
+        soon_tip = <RoundedView> {
+            visible: false
+            width: Fit, height: Fit
+            abs_pos: vec2(0.0, 0.0)
+            padding: {left: 9.0, right: 9.0, top: 5.0, bottom: 5.0}
+            draw_bg: {
+                border_radius: 1.5
+                color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+            }
+            soon_label = <Label> {
+                text: "Soon"
+                draw_text: {
+                    color: (COLOR_ON_CONTAINER)
+                    text_style: <THEME_FONT_BOLD> { font_size: 9.5 }
+                }
             }
         }
     }
@@ -933,9 +1596,28 @@ pub struct HomeScreen {
     /// Whether the window is wide enough to show the member drawer
     /// without squeezing the timeline below `TIMELINE_MIN_WIDTH`.
     /// Recomputed from the live pass size in `draw_walk`; the drawer's
-    /// own visibility is `open_room_id.is_some() && members_fit`.
+    /// own visibility is `open_room_id.is_some() && members_fit &&
+    /// members_user_wanted`.
     #[rust]
     members_fit: bool,
+
+    /// The user's own show/hide preference for the member drawer,
+    /// toggled by the header's members button. Independent of
+    /// `members_fit`: a narrow window hides the drawer by width, and
+    /// widening it again restores whatever the preference was. Only
+    /// `reset` clears it, so one account's hiding does not leak into
+    /// the next login's first room.
+    #[rust(true)]
+    members_user_wanted: bool,
+
+    /// Whether the currently open room is a DM, decided at open time
+    /// from the lobby tab (`Direct` rows are exactly the
+    /// `m.direct`-flagged rooms, `RoomFilter::Chats` excludes them).
+    /// Drives the header avatar (initial on a colour vs the `#`
+    /// sigil) and the composer placeholder's shape. `false` between
+    /// rooms.
+    #[rust]
+    open_room_is_dm: bool,
 
     /// The lobby width last applied from `apply_pane_layout`, so the
     /// width is only re-applied when the eviction rules actually change
@@ -943,6 +1625,33 @@ pub struct HomeScreen {
     /// which simply forces that first application.
     #[rust]
     applied_lobby_width: f64,
+
+    /// Which lobby view was showing when the settings dialog was
+    /// opened, so closing it returns there. The dialog is modal, so
+    /// there is only ever one view to come back to.
+    #[rust]
+    tab_before_settings: LobbyTab,
+
+    /// The window's width as of the last draw pass. `handle_actions`
+    /// has only a `Cx`, which cannot be asked for the pass size, so
+    /// the Soon tip reads the width from here to decide which side of
+    /// a control to sit on.
+    #[rust]
+    window_width: f64,
+
+    /// The space-list height last applied by `sync_rail_spaces_height`,
+    /// so the live tree is written only when the number of spaces or
+    /// the window height actually changes it. `-1.0` before the first
+    /// pass, which simply forces that first application.
+    #[rust(-1.0)]
+    applied_spaces_height: f64,
+
+    /// Whether the lobby's room category is collapsed, the mockup's
+    /// `.lobby-cat.is-closed`. A view preference, not account state:
+    /// it survives tab switches but nothing persists it, and `reset`
+    /// opens the next account's lobby expanded.
+    #[rust]
+    rooms_collapsed: bool,
 
     /// Index into the *visible* list (`visible_rooms`) of the row the
     /// pointer is currently over, for
@@ -988,18 +1697,22 @@ impl Widget for HomeScreen {
         // The three fixed panes overflow before the timeline does, so
         // the width budget is settled here, once per pass, before any
         // of the lists are drawn. See `apply_pane_layout`.
-        let window_width = cx.current_pass_size().x;
-        self.apply_pane_layout(cx, window_width);
+        let window_size = cx.current_pass_size();
+        self.window_width = window_size.x;
+        self.apply_pane_layout(cx, window_size.x);
+        // Same budget, vertically: how much rail is left for the space
+        // list once its fixed furniture is accounted for.
+        self.sync_rail_spaces_height(cx, window_size.y);
 
-        let spaces_list_uid = self.view.portal_list(id!(rail.spaces_list)).widget_uid();
+        let spaces_list_uid = self.view.portal_list(id!(panes.rail.spaces_list)).widget_uid();
         let room_list_uid = self
             .view
-            .portal_list(id!(lobby.room_list_holder.room_list))
+            .portal_list(id!(panes.lobby.room_list_holder.room_list))
             .widget_uid();
-        let timeline_uid = self.view.portal_list(id!(room_view.timeline)).widget_uid();
+        let timeline_uid = self.view.portal_list(id!(panes.room_view.timeline)).widget_uid();
         let members_list_uid = self
             .view
-            .portal_list(id!(members_drawer.members_list))
+            .portal_list(id!(panes.members_drawer.members_list))
             .widget_uid();
 
         while let Some(step) = self.view.draw_walk(cx, scope, walk).step() {
@@ -1051,16 +1764,24 @@ struct PaneLayout {
 ///
 /// The threshold is derived from the same tokens the DSL uses, not a
 /// literal: the member drawer only stays while the full-width lobby
-/// still leaves the timeline its minimum.
+/// still leaves the timeline its minimum. The 1px pane separators count
+/// in the budget — with the drawer shown there are three of them
+/// (rail|lobby, lobby|timeline, timeline|members), with it dropped two
+/// remain.
 fn pane_layout(window_width: f64) -> PaneLayout {
-    let members_visible =
-        window_width >= RAIL_WIDTH + LOBBY_WIDTH + TIMELINE_MIN_WIDTH + MEMBERS_WIDTH;
+    let members_visible = window_width
+        >= RAIL_WIDTH
+            + LOBBY_WIDTH
+            + TIMELINE_MIN_WIDTH
+            + MEMBERS_WIDTH
+            + 3.0 * PANE_SEPARATOR_WIDTH;
     let lobby_width = if members_visible {
         LOBBY_WIDTH
     } else {
         // Only reached once the drawer is gone; shrink the lobby from
         // its default down to its own minimum as the window tightens.
-        (window_width - RAIL_WIDTH - TIMELINE_MIN_WIDTH).clamp(LOBBY_MIN_WIDTH, LOBBY_WIDTH)
+        (window_width - RAIL_WIDTH - TIMELINE_MIN_WIDTH - 2.0 * PANE_SEPARATOR_WIDTH)
+            .clamp(LOBBY_MIN_WIDTH, LOBBY_WIDTH)
     };
     PaneLayout {
         lobby_width,
@@ -1076,7 +1797,7 @@ impl HomeScreen {
     fn apply_pane_layout(&mut self, cx: &mut Cx, window_width: f64) {
         let layout = pane_layout(window_width);
         if layout.lobby_width != self.applied_lobby_width {
-            self.view.view(id!(lobby)).apply_over(
+            self.view.view(id!(panes.lobby)).apply_over(
                 cx,
                 live! { width: (layout.lobby_width) },
             );
@@ -1123,9 +1844,9 @@ impl HomeScreen {
                 continue;
             };
             let row = list.item(cx, index, live_id!(space_avatar));
-            row.label(id!(avatar.initial))
+            row.label(id!(body.avatar.initial))
                 .set_text(cx, &crate::theme::initials(&space.display_name));
-            row.widget(id!(avatar)).apply_over(
+            row.widget(id!(body.avatar)).apply_over(
                 cx,
                 live! {
                     draw_bg: { color: (crate::theme::avatar_color(&space.room_id)) }
@@ -1136,7 +1857,12 @@ impl HomeScreen {
                     .selected_space
                     .as_ref()
                     .is_some_and(|selected| selected.room_id == space.room_id);
-            row.view(id!(marker)).set_visible(cx, is_selected);
+            row.widget(id!(marker)).apply_over(
+                cx,
+                live! {
+                    draw_bg: { color: (Vec4::from_u32(marker_color(is_selected))) }
+                },
+            );
             row.draw_all(cx, &mut Scope::empty());
         }
     }
@@ -1327,7 +2053,7 @@ impl HomeScreen {
         // position has to be clamped when the count shrinks. Guarded
         // like `reset`, and harmless when it hasn't changed.
         self.view
-            .portal_list(id!(rail.spaces_list))
+            .portal_list(id!(panes.rail.spaces_list))
             .set_first_id(0);
         self.after_list_changed(cx);
         // Unconditional: the rail draws the space list on every pass,
@@ -1368,16 +2094,16 @@ impl HomeScreen {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or(&self.user_id);
         self.view
-            .label(id!(lobby.settings_panel.settings_name))
+            .label(id!(settings_modal.settings_dialog.settings_content.settings_name))
             .set_text(cx, name);
         self.view
-            .label(id!(lobby.settings_panel.settings_user_id))
+            .label(id!(settings_modal.settings_dialog.settings_content.settings_user_id))
             .set_text(cx, &self.user_id);
         self.view
-            .label(id!(lobby.settings_panel.settings_avatar.initial))
+            .label(id!(settings_modal.settings_dialog.settings_content.settings_avatar.initial))
             .set_text(cx, &crate::theme::initials(name));
         self.view
-            .widget(id!(lobby.settings_panel.settings_avatar))
+            .widget(id!(settings_modal.settings_dialog.settings_content.settings_avatar))
             .apply_over(
                 cx,
                 live! {
@@ -1387,10 +2113,10 @@ impl HomeScreen {
         // The rail's account circle is the same construction, from the
         // same identity: it must not disagree with the panel's avatar.
         self.view
-            .label(id!(rail.user_avatar.avatar.initial))
+            .label(id!(panes.rail.user_avatar.body.avatar.initial))
             .set_text(cx, &crate::theme::initials(name));
         self.view
-            .widget(id!(rail.user_avatar.avatar))
+            .widget(id!(panes.rail.user_avatar.body.avatar))
             .apply_over(
                 cx,
                 live! {
@@ -1519,28 +2245,34 @@ impl HomeScreen {
     }
 
     /// Brings the drawer's visibility and its two status lines in step
-    /// with `open_room_id`, `members_pending` and `members_error`. One
-    /// place, because "no room -> hidden" and "loading vs empty vs
-    /// failed" must never disagree with the list that is about to be
-    /// drawn. Called on open, on both fetch outcomes and on `reset`.
+    /// with `open_room_id`, `members_pending`, `members_error` and the
+    /// user's own toggle (`members_user_wanted`). One place, because
+    /// "no room -> hidden" and "loading vs empty vs failed" must never
+    /// disagree with the list that is about to be drawn. Called on
+    /// open, on both fetch outcomes, on the members-button toggle and
+    /// on `reset`.
     ///
     /// The drawer is also hidden when `members_fit` is false: the width
     /// eviction rule in `apply_pane_layout` drops the pane entirely
-    /// before it lets the timeline fall below its minimum.
+    /// before it lets the timeline fall below its minimum. Its
+    /// separator hides with it — a border line down nothing would draw.
     fn sync_members_drawer(&self, cx: &mut Cx) {
-        let show = self.open_room_id.is_some() && self.members_fit;
-        self.view.view(id!(members_drawer)).set_visible(cx, show);
+        let show = self.open_room_id.is_some()
+            && self.members_fit
+            && self.members_user_wanted;
+        self.view.view(id!(panes.members_drawer)).set_visible(cx, show);
+        self.view.view(id!(members_sep)).set_visible(cx, show);
         if !show {
             return;
         }
 
         let error = self.members_error.as_deref().unwrap_or("");
         self.view
-            .label(id!(members_drawer.members_error_row.members_error_label))
+            .label(id!(panes.members_drawer.members_error_row.members_error_label))
             .set_text(cx, error);
         // The row, not the label: see `members_error_row`'s DSL.
         self.view
-            .view(id!(members_drawer.members_error_row))
+            .view(id!(panes.members_drawer.members_error_row))
             .set_visible(cx, !error.is_empty());
 
         // An error line and "no members" would both be true for a failed
@@ -1556,10 +2288,10 @@ impl HomeScreen {
             ""
         };
         self.view
-            .label(id!(members_drawer.members_empty_row.members_empty_label))
+            .label(id!(panes.members_drawer.members_empty_row.members_empty_label))
             .set_text(cx, status);
         self.view
-            .view(id!(members_drawer.members_empty_row))
+            .view(id!(panes.members_drawer.members_empty_row))
             .set_visible(cx, !status.is_empty());
     }
 
@@ -1574,14 +2306,86 @@ impl HomeScreen {
         // the empty second line this helper exists to prevent.
         let topic = topic.filter(|topic| !topic.trim().is_empty());
         self.view
-            .label(id!(room_view.room_header.room_title))
+            .label(id!(panes.room_view.room_header.room_title))
             .set_text(cx, name);
         self.view
-            .label(id!(room_view.room_header.room_topic_row.room_topic))
+            .label(id!(panes.room_view.room_header.room_topic_row.room_topic))
             .set_text(cx, topic.unwrap_or_default());
         self.view
-            .view(id!(room_view.room_header.room_topic_row))
+            .view(id!(panes.room_view.room_header.room_topic_row))
             .set_visible(cx, topic.is_some());
+    }
+
+    /// Shows the header avatar and control cluster for the room `open_room`
+    /// just opened, and shapes the composer placeholder to it. The
+    /// avatar is two widgets rather than one with a hidden child (see
+    /// `room_avatar_holder`'s DSL): a DM gets the other user's initial
+    /// on their `colorMXID` colour — hashed from the room ID, which is
+    /// stable for the conversation, the same role the MXID plays in the
+    /// mockup — and a room gets the `#` sigil on the secondary
+    /// container. The colour is applied from Rust because the DSL
+    /// cannot hash an ID.
+    fn show_room_avatar(&self, cx: &mut Cx, is_dm: bool, name: &str, room_id: &str) {
+        self.view
+            .view(id!(panes.room_view.room_header.room_avatar_holder))
+            .set_visible(cx, true);
+        self.view
+            .view(id!(panes.room_view.room_header.room_actions))
+            .set_visible(cx, true);
+        if is_dm {
+            self.view
+                .view(id!(panes.room_view.room_header.room_avatar_holder.room_avatar_hash))
+                .set_visible(cx, false);
+            let dm_avatar = self.view.widget(id!(
+                room_view.room_header.room_avatar_holder.room_avatar_dm
+            ));
+            dm_avatar.set_visible(cx, true);
+            dm_avatar.apply_over(
+                cx,
+                live! {
+                    draw_bg: { color: (crate::theme::avatar_color(room_id)) }
+                },
+            );
+            self.view
+                .label(id!(
+                    room_view.room_header.room_avatar_holder.room_avatar_dm.room_avatar_dm_initial
+                ))
+                .set_text(cx, &crate::theme::initials(name));
+        } else {
+            self.view
+                .view(id!(panes.room_view.room_header.room_avatar_holder.room_avatar_hash))
+                .set_visible(cx, true);
+            self.view
+                .view(id!(panes.room_view.room_header.room_avatar_holder.room_avatar_dm))
+                .set_visible(cx, false);
+        }
+        // The mockup's placeholder: `Message #<name>` for a room,
+        // `Message <name>` for a DM (design/script.js's `selectRoom`).
+        let placeholder = if is_dm {
+            format!("Message {name}")
+        } else {
+            format!("Message #{name}")
+        };
+        self.view
+            .text_input(id!(panes.room_view.composer.message_input))
+            .set_empty_text(cx, placeholder);
+    }
+
+    /// Hides the header avatar and control cluster and returns the
+    /// composer to its no-room state. The counterpart of
+    /// `show_room_avatar` for `reset`: between accounts none of it may
+    /// stay mounted, and the placeholder must not keep the previous
+    /// room's name.
+    fn hide_room_furniture(&self, cx: &mut Cx) {
+        self.view
+            .view(id!(panes.room_view.room_header.room_avatar_holder))
+            .set_visible(cx, false);
+        self.view
+            .view(id!(panes.room_view.room_header.room_actions))
+            .set_visible(cx, false);
+        self.view
+            .text_input(id!(panes.room_view.composer.message_input))
+            .set_empty_text(cx, "Message".to_owned());
     }
 
     /// Retitles the lobby header to match the current view. One place,
@@ -1590,17 +2394,20 @@ impl HomeScreen {
     /// -- tab switches, space selection, `reset` -- would otherwise
     /// have to remember it.
     fn sync_lobby_header(&self, cx: &mut Cx) {
+        // The mockup's own titles (`design/script.js`'s `selectTab`):
+        // the Home view is "Home", not "Rooms" -- "Rooms" is the
+        // category heading *inside* it.
         let title = match self.tab {
-            LobbyTab::Home => "Rooms".to_owned(),
-            LobbyTab::Direct => "Direct".to_owned(),
+            LobbyTab::Home => "Home".to_owned(),
+            LobbyTab::Direct => "Direct Messages".to_owned(),
             LobbyTab::Space => self
                 .selected_space
                 .as_ref()
-                .map_or_else(|| "Rooms".to_owned(), |space| space.display_name.clone()),
+                .map_or_else(|| "Home".to_owned(), |space| space.display_name.clone()),
             LobbyTab::Settings => "Settings".to_owned(),
         };
         self.view
-            .label(id!(lobby.lobby_header.lobby_title))
+            .label(id!(panes.lobby.lobby_header.lobby_title))
             .set_text(cx, &title);
     }
 
@@ -1634,11 +2441,11 @@ impl HomeScreen {
             _ => "",
         };
         self.view
-            .label(id!(lobby.empty_row.empty_label))
+            .label(id!(panes.lobby.empty_row.empty_label))
             .set_text(cx, text);
         // The row, not the label: see `error_row`'s DSL comment.
         self.view
-            .view(id!(lobby.empty_row))
+            .view(id!(panes.lobby.empty_row))
             .set_visible(cx, !text.is_empty());
     }
 
@@ -1665,23 +2472,22 @@ impl HomeScreen {
         self.hovered_room = None;
         self.after_list_changed(cx);
         self.sync_lobby_header(cx);
-        // The underline, not a colour -- see `RailTab`'s DSL comment
-        // for why the active state is expressed this way. The selected
-        // space's underline is drawn with its own list item; this
-        // covers the fixed rail controls.
+        // The selected space's marker is drawn with its own list item;
+        // this covers the fixed rail controls.
         self.sync_rail_markers(cx);
-        // The panel and the room list occupy the same slot in the
-        // pane; exactly one is visible at a time. The list sits in a
-        // wrapper because `PortalList` itself has no `visible` field,
-        // so asking the list to hide is silently ignored (same trap as
-        // `Label`, see this file's header point 2).
+        // Settings is a dialog over the whole window now, not a pane
+        // swap -- the mockup's `#settingsOverlay`. It is still a
+        // `LobbyTab` because everything else about it is unchanged:
+        // the rail marks the avatar, and opening it is what triggers
+        // the display-name fetch.
         let settings = self.tab == LobbyTab::Settings;
-        self.view
-            .view(id!(lobby.room_list_holder))
-            .set_visible(cx, !settings);
-        self.view
-            .view(id!(lobby.settings_panel))
-            .set_visible(cx, settings);
+        self.sync_lobby_category(cx);
+        let modal = self.view.modal(id!(settings_modal));
+        if settings {
+            modal.open(cx);
+        } else {
+            modal.close(cx);
+        }
         if settings {
             // Only on the transition *into* the view: the tap that
             // selects it is the fetch trigger, not every draw pass.
@@ -1693,24 +2499,104 @@ impl HomeScreen {
         // past the end of a shorter list is a blank pane. Same
         // reasoning as `reset`'s `set_first_id(0)` calls.
         self.view
-            .portal_list(id!(lobby.room_list_holder.room_list))
+            .portal_list(id!(panes.lobby.room_list_holder.room_list))
             .set_first_id(0);
         self.redraw(cx);
     }
 
-    /// Shows the underline under Home, Direct or the account avatar to
-    /// match the active view. The selected space's underline belongs to
-    /// its `PortalList` item and is set in `draw_spaces`.
+    /// Mounts the room category and the list under it to match the
+    /// current view: the heading on the two tabs the mockup groups
+    /// (Home and a space), the chevron to the collapsed state, and the
+    /// list only when there is a list and it is not shut.
+    ///
+    /// The list's wrapper is what carries `visible`, because
+    /// `PortalList` has no such field -- asking the list itself to
+    /// hide is silently ignored.
+    fn sync_lobby_category(&self, cx: &mut Cx) {
+        let grouped = matches!(self.tab, LobbyTab::Home | LobbyTab::Space);
+        self.view
+            .view(id!(panes.lobby.lobby_category))
+            .set_visible(cx, grouped);
+        self.view
+            .view(id!(panes.lobby.lobby_category.category_chevron_down))
+            .set_visible(cx, !self.rooms_collapsed);
+        self.view
+            .view(id!(panes.lobby.lobby_category.category_chevron_right))
+            .set_visible(cx, self.rooms_collapsed);
+        let listed = self.tab != LobbyTab::Settings && !(grouped && self.rooms_collapsed);
+        self.view
+            .view(id!(panes.lobby.room_list_holder))
+            .set_visible(cx, listed);
+    }
+
+    /// Marks Home, Direct or the account avatar as the active view,
+    /// the way `design/style.css`'s `.rail-item.is-active` does. The
+    /// selected space's marker belongs to its `PortalList` item and is
+    /// set in `draw_spaces`.
     fn sync_rail_markers(&self, cx: &mut Cx) {
-        self.view
-            .view(id!(rail.home_tab.marker))
-            .set_visible(cx, self.tab == LobbyTab::Home);
-        self.view
-            .view(id!(rail.dm_tab.marker))
-            .set_visible(cx, self.tab == LobbyTab::Direct);
-        self.view
-            .view(id!(rail.user_avatar.marker))
-            .set_visible(cx, self.tab == LobbyTab::Settings);
+        self.set_rail_tab_active(
+            cx,
+            id!(panes.rail.home_tab.marker),
+            id!(panes.rail.home_tab.body.circle),
+            id!(panes.rail.home_tab.body.circle.icon),
+            self.tab == LobbyTab::Home,
+        );
+        self.set_rail_tab_active(
+            cx,
+            id!(panes.rail.dm_tab.marker),
+            id!(panes.rail.dm_tab.body.circle),
+            id!(panes.rail.dm_tab.body.circle.icon),
+            self.tab == LobbyTab::Direct,
+        );
+        // The account avatar carries its own fill, so only its marker
+        // answers to the active state.
+        self.view.widget(id!(panes.rail.user_avatar.marker)).apply_over(
+            cx,
+            live! {
+                draw_bg: { color: (Vec4::from_u32(marker_color(self.tab == LobbyTab::Settings))) }
+            },
+        );
+    }
+
+    /// The mockup's `.rail-item.is-active`, for one icon tab: the bar
+    /// at the rail's edge appears, the circle takes the raised fill and
+    /// the icon goes to `--primary-main`.
+    fn set_rail_tab_active(
+        &self,
+        cx: &mut Cx,
+        marker_path: &[LiveId],
+        circle_path: &[LiveId],
+        icon_path: &[LiveId],
+        active: bool,
+    ) {
+        let fill = if active {
+            crate::theme::COLOR_BG_CONTAINER_HOVER
+        } else {
+            crate::theme::COLOR_BG_CONTAINER
+        };
+        let icon = if active {
+            crate::theme::COLOR_PRIMARY_MAIN
+        } else {
+            crate::theme::COLOR_ON_CONTAINER_DIM
+        };
+        self.view.widget(marker_path).apply_over(
+            cx,
+            live! {
+                draw_bg: { color: (Vec4::from_u32(marker_color(active))) }
+            },
+        );
+        self.view.widget(circle_path).apply_over(
+            cx,
+            live! {
+                draw_bg: { color: (Vec4::from_u32(fill)) }
+            },
+        );
+        self.view.widget(icon_path).apply_over(
+            cx,
+            live! {
+                draw_icon: { color: (Vec4::from_u32(icon)) }
+            },
+        );
     }
 
     /// Called from `App::handle_signal` after draining
@@ -1770,6 +2656,13 @@ impl HomeScreen {
         self.members.clear();
         self.members_pending = false;
         self.members_error = None;
+        // The drawer preference is this account's; the next login
+        // starts with the drawer wanted, like a fresh session.
+        self.members_user_wanted = true;
+        // A view preference of the account that just left; the next
+        // one opens its lobby expanded.
+        self.rooms_collapsed = false;
+        self.open_room_is_dm = false;
         self.hovered_room = None;
         self.last_seen_generation = 0;
         self.user_id.clear();
@@ -1800,8 +2693,12 @@ impl HomeScreen {
         // No room selected, so no topic either -- the helper clears
         // both lines and hides the topic row.
         self.sync_room_header(cx, "Select a room", None);
+        // The avatar, the control cluster and the room-shaped
+        // placeholder belong to the previous account's room; none of
+        // them may stay mounted.
+        self.hide_room_furniture(cx);
         self.view
-            .text_input(id!(room_view.composer.message_input))
+            .text_input(id!(panes.room_view.composer.message_input))
             .set_text(cx, "");
         self.set_lobby_error(cx, "");
         // Every list is scrolled back to the top explicitly: the item
@@ -1809,16 +2706,16 @@ impl HomeScreen {
         // `PortalList`'s first visible index, so the next account's list
         // would start scrolled to wherever the previous one was left.
         self.view
-            .portal_list(id!(rail.spaces_list))
+            .portal_list(id!(panes.rail.spaces_list))
             .set_first_id(0);
         self.view
-            .portal_list(id!(lobby.room_list_holder.room_list))
+            .portal_list(id!(panes.lobby.room_list_holder.room_list))
             .set_first_id(0);
         self.view
-            .portal_list(id!(room_view.timeline))
+            .portal_list(id!(panes.room_view.timeline))
             .set_first_id(0);
         self.view
-            .portal_list(id!(members_drawer.members_list))
+            .portal_list(id!(panes.members_drawer.members_list))
             .set_first_id(0);
         self.redraw(cx);
     }
@@ -1829,11 +2726,11 @@ impl HomeScreen {
     /// takes a full line's height (see `error_label`'s DSL comment).
     fn set_lobby_error(&self, cx: &mut Cx, text: &str) {
         self.view
-            .label(id!(lobby.error_row.error_label))
+            .label(id!(panes.lobby.error_row.error_label))
             .set_text(cx, text);
         // The row, not the label: see `error_row`'s DSL comment.
         self.view
-            .view(id!(lobby.error_row))
+            .view(id!(panes.lobby.error_row))
             .set_visible(cx, !text.is_empty());
     }
 
@@ -1856,8 +2753,16 @@ impl HomeScreen {
             room.display_name.clone(),
             room.topic.clone(),
         );
+        // A row of the Direct tab is by definition an `m.direct`-flagged
+        // room (`RoomFilter::DirectMessages`); every other list excludes
+        // them (`RoomFilter::Chats`). The tab the row was clicked in is
+        // the only honest source of the fact — `RoomSummary` carries no
+        // flag of its own.
+        let is_dm = self.tab == LobbyTab::Direct;
+        self.open_room_is_dm = is_dm;
         self.open_room_id = Some(room_id.clone());
         self.sync_room_header(cx, &display_name, topic.as_deref());
+        self.show_room_avatar(cx, is_dm, &display_name, &room_id);
         // Optimistic, ungated clear: purely a view-level "loading" cue
         // for the room that's about to open, not a claim about any
         // particular generation -- `last_seen_generation` is untouched
@@ -1867,7 +2772,7 @@ impl HomeScreen {
         // comment.
         self.messages.clear();
         self.view
-            .portal_list(id!(room_view.timeline))
+            .portal_list(id!(panes.room_view.timeline))
             .set_first_id(0);
         // The drawer follows the open room, not the room list: empty it,
         // mark the fetch pending, and show it now so the "Loading..."
@@ -1878,7 +2783,7 @@ impl HomeScreen {
         self.members_error = None;
         self.sync_members_drawer(cx);
         self.view
-            .portal_list(id!(members_drawer.members_list))
+            .portal_list(id!(panes.members_drawer.members_list))
             .set_first_id(0);
         matrix_worker::submit_async_request(MatrixRequest::OpenRoom {
             room_id: room_id.clone(),
@@ -1886,16 +2791,181 @@ impl HomeScreen {
         matrix_worker::submit_async_request(MatrixRequest::FetchRoomMembers { room_id });
         self.redraw(cx);
     }
+
+    /// Sizes the rail's space list to the number of spaces, so the
+    /// Explore and Add Space tabs sit directly under the last space the
+    /// way the mockup draws them. A `PortalList` that filled the rail
+    /// would push both to its foot, and one left at `Fit` cannot be
+    /// trusted to measure a virtualised list.
+    ///
+    /// The height is the spaces' own height while they fit in what the
+    /// rail has left, and that remainder once they do not. Only then
+    /// does the list scroll, which is the one case the mockup's
+    /// `overflow-y: auto` exists for: with two spaces there is nothing
+    /// to scroll and no bar may appear. The list's bar shows as soon
+    /// as it believes one item is cut off, so an exactly-fitting
+    /// height gets [`RAIL_SPACES_SLACK`] on top -- without it two
+    /// spaces drew a scroll bar over empty rail.
+    ///
+    /// Re-applied only when the value changes: `apply_over` is a write
+    /// into the live tree, and this runs on every draw pass.
+    fn sync_rail_spaces_height(&mut self, cx: &mut Cx, window_height: f64) {
+        let content = self.spaces.len() as f64 * crate::theme::RAIL_SPACE_ROW_HEIGHT
+            + crate::theme::RAIL_SPACES_SLACK;
+        let room_left = (window_height - crate::theme::RAIL_FIXED_HEIGHT).max(0.0);
+        let height = content.min(room_left);
+        if (height - self.applied_spaces_height).abs() < f64::EPSILON {
+            return;
+        }
+        self.applied_spaces_height = height;
+        // `PortalList` cannot be trusted to decide this for itself. Its
+        // `view_window` is `visible_items.max(4) - 3`
+        // (`portal_list.rs`), so a list showing two of two items
+        // computes a window of one, concludes it is scrolled, and
+        // draws a bar over empty rail — at *any* height, unless the
+        // list is tall enough for three phantom rows beyond its
+        // contents. The bar is therefore sized here: zero while
+        // everything fits, the widget default once it genuinely does
+        // not.
+        let bar_size: f64 = if content > room_left { 10.0 } else { 0.0 };
+        self.view.portal_list(id!(panes.rail.spaces_list)).apply_over(
+            cx,
+            live! {
+                height: (height)
+                scroll_bar: { bar_size: (bar_size) }
+            },
+        );
+    }
+
+    /// Places the Soon tip beside the control at `rect` and mounts it.
+    ///
+    /// To the control's right, vertically centred, which is where the
+    /// mockup puts a rail tooltip. A control near the window's right
+    /// edge gets it on the left instead, so the tip is never drawn
+    /// off-screen -- the rail's controls take the first branch and the
+    /// room header's the second.
+    fn show_soon_tip(&self, cx: &mut Cx, rect: Rect) {
+        const GAP: f64 = 8.0;
+        // The tip is `Fit`, so its width is not known before it is
+        // drawn; this is the width it has at the current font size,
+        // used only to flip it to the other side near an edge.
+        const APPROX_WIDTH: f64 = 44.0;
+        const APPROX_HEIGHT: f64 = 22.0;
+        let right = rect.pos.x + rect.size.x + GAP;
+        let x = if right + APPROX_WIDTH > self.window_width {
+            (rect.pos.x - GAP - APPROX_WIDTH).max(0.0)
+        } else {
+            right
+        };
+        let y = rect.pos.y + (rect.size.y - APPROX_HEIGHT) / 2.0;
+        let tip = self.view.view(id!(soon_tip));
+        tip.apply_over(
+            cx,
+            live! {
+                abs_pos: (DVec2 { x, y })
+            },
+        );
+        tip.set_visible(cx, true);
+    }
+
+    /// Applies the mockup's `.icon-btn:hover` to one icon button: the
+    /// fill appears and the icon goes from dim to full strength while
+    /// the pointer is over it. Returns whether anything changed, so the
+    /// caller redraws once for all of them rather than once each.
+    ///
+    /// Only the buttons that actually do something get this. The inert
+    /// ones (search, pins, call, room menu, attach) keep a faint icon
+    /// and no reaction, which is what marks them as not-yet-live.
+    ///
+    /// The colours come from `theme`'s Rust mirrors rather than the DSL
+    /// tokens of the same name, because a hover colour is chosen per
+    /// event and Makepad cannot read a DSL constant from Rust. The
+    /// `View` carries the state, not the `Icon`: an `Icon` reports no
+    /// input at all, the same trap the tap handlers below work around.
+    fn hover_icon_btn(
+        &self,
+        cx: &mut Cx,
+        actions: &Actions,
+        button_path: &[LiveId],
+        icon_path: &[LiveId],
+    ) -> bool {
+        let button = self.view.view(button_path);
+        let (fill, icon) = if button.finger_hover_in(actions).is_some() {
+            (
+                crate::theme::COLOR_SURFACE_CONTAINER_HOVER,
+                crate::theme::COLOR_ON_CONTAINER,
+            )
+        } else if button.finger_hover_out(actions).is_some() {
+            (
+                crate::theme::COLOR_SURFACE_CONTAINER,
+                crate::theme::COLOR_ON_CONTAINER_DIM,
+            )
+        } else {
+            return false;
+        };
+        button.apply_over(
+            cx,
+            live! {
+                draw_bg: { color: (Vec4::from_u32(fill)) }
+            },
+        );
+        self.view.widget(icon_path).apply_over(
+            cx,
+            live! {
+                draw_icon: { color: (Vec4::from_u32(icon)) }
+            },
+        );
+        true
+    }
+}
+
+/// The rail's active-tab bar: `--primary-main` when the tab is the
+/// one showing, and fully transparent otherwise. Transparent rather
+/// than hidden, so the bar keeps its 4px of the row and the circle
+/// beside it never shifts.
+fn marker_color(active: bool) -> u32 {
+    if active {
+        crate::theme::COLOR_PRIMARY_MAIN
+    } else {
+        crate::theme::COLOR_TRANSPARENT
+    }
 }
 
 impl WidgetMatchEvent for HomeScreen {
     fn handle_actions(&mut self, cx: &mut Cx, actions: &Actions, _scope: &mut Scope) {
+        // Hover first, and before any of the tap handlers below: those
+        // return early once they have claimed the frame, and a button
+        // whose pointer-enter was swallowed that way would keep its
+        // fill after the pointer left.
+        let mut hovered = false;
+        hovered |= self.hover_icon_btn(
+            cx,
+            actions,
+            id!(panes.room_view.room_header.room_actions.members_btn),
+            id!(panes.room_view.room_header.room_actions.members_btn.members_icon),
+        );
+        hovered |= self.hover_icon_btn(
+            cx,
+            actions,
+            id!(panes.room_view.composer.emoji_btn),
+            id!(panes.room_view.composer.emoji_btn.emoji_icon),
+        );
+        hovered |= self.hover_icon_btn(
+            cx,
+            actions,
+            id!(panes.room_view.composer.send_btn),
+            id!(panes.room_view.composer.send_btn.send_icon),
+        );
+        if hovered {
+            self.redraw(cx);
+        }
+
         // The settings panel's logout is now the only one: the lobby
         // header's copy went with the rail pass, since Settings is
         // reached from the rail's account avatar.
         if self
             .view
-            .button(id!(lobby.settings_panel.settings_logout))
+            .button(id!(settings_modal.settings_dialog.settings_nav.settings_logout))
             .clicked(actions)
         {
             matrix_worker::submit_async_request(MatrixRequest::Logout);
@@ -1908,8 +2978,8 @@ impl WidgetMatchEvent for HomeScreen {
         // `was_tap()` guards the same thing it does for room rows, a
         // press that turned into a drag.
         for (tab, path) in [
-            (LobbyTab::Home, id!(rail.home_tab)),
-            (LobbyTab::Direct, id!(rail.dm_tab)),
+            (LobbyTab::Home, id!(panes.rail.home_tab)),
+            (LobbyTab::Direct, id!(panes.rail.dm_tab)),
         ] {
             if let Some(finger_up) = self.view.view(path).finger_up(actions)
                 && finger_up.was_tap()
@@ -1920,13 +2990,100 @@ impl WidgetMatchEvent for HomeScreen {
             }
         }
 
-        // The rail's account avatar opens Settings, which has no tab of
-        // its own any more. Same `View` tap rule as the tabs above.
-        if let Some(finger_up) = self.view.view(id!(rail.user_avatar)).finger_up(actions)
+        // The rail's account avatar opens the settings dialog. The
+        // view underneath it is remembered, because closing the dialog
+        // has to put the lobby back where it was rather than dropping
+        // everyone on Home.
+        if let Some(finger_up) = self.view.view(id!(panes.rail.user_avatar)).finger_up(actions)
             && finger_up.was_tap()
             && finger_up.is_over
         {
+            if self.tab != LobbyTab::Settings {
+                self.tab_before_settings = self.tab;
+            }
             self.select_tab(cx, LobbyTab::Settings);
+            return;
+        }
+
+        // Closing it: the ✕, or anything `Modal` itself counts as a
+        // dismissal -- Escape, or a click on the scrim outside the
+        // panel. Both end in the same place, so the lobby returns to
+        // the view the dialog was opened over.
+        if self.tab == LobbyTab::Settings {
+            let closed = self.view.modal(id!(settings_modal)).dismissed(actions)
+                || self
+                    .view
+                    .view(id!(settings_modal.settings_dialog.settings_content
+                        .settings_content_head.settings_close_btn))
+                    .finger_up(actions)
+                    .is_some_and(|finger_up| finger_up.was_tap() && finger_up.is_over);
+            if closed {
+                self.select_tab(cx, self.tab_before_settings);
+                return;
+            }
+        }
+
+        // Every control that is drawn but has no surface behind it
+        // yet. Hovering one raises the Soon tip; nothing else about
+        // them responds, which is the point.
+        let inert: [&[LiveId]; 13] = [
+            id!(panes.rail.explore_tab),
+            id!(panes.rail.create_space_tab),
+            id!(panes.rail.feedback_tab),
+            id!(panes.rail.search_tab),
+            id!(panes.rail.inbox_tab),
+            id!(panes.room_view.room_header.room_actions.header_search_btn),
+            id!(panes.room_view.room_header.room_actions.header_pin_btn),
+            id!(panes.room_view.room_header.room_actions.header_call_btn),
+            id!(panes.room_view.room_header.room_actions.room_menu_btn),
+            id!(panes.room_view.composer.attach_btn),
+            id!(settings_modal.settings_dialog.settings_nav.nav_appearance),
+            id!(settings_modal.settings_dialog.settings_nav.nav_notifications),
+            id!(settings_modal.settings_dialog.settings_nav.nav_voice),
+        ];
+        for path in inert {
+            let control = self.view.view(path);
+            if let Some(hover) = control.finger_hover_in(actions) {
+                self.show_soon_tip(cx, hover.rect);
+                self.redraw(cx);
+            }
+            if control.finger_hover_out(actions).is_some() {
+                self.view.view(id!(soon_tip)).set_visible(cx, false);
+                self.redraw(cx);
+            }
+        }
+
+        // The lobby's category heading folds its room list away, the
+        // mockup's `.lobby-cat-btn`. Before the room rows below, which
+        // are gone from the tree while it is shut.
+        if let Some(finger_up) = self.view.view(id!(panes.lobby.lobby_category)).finger_up(actions)
+            && finger_up.was_tap()
+            && finger_up.is_over
+        {
+            self.rooms_collapsed = !self.rooms_collapsed;
+            // The pointer cannot be over a row that is no longer
+            // mounted, and a stale index would highlight whatever row
+            // reappears there when the group is opened again.
+            self.hovered_room = None;
+            self.sync_lobby_category(cx);
+            self.redraw(cx);
+            return;
+        }
+
+        // The header's members button — the one live header control.
+        // It flips the user's preference; the drawer's own visibility
+        // rules (a room open, the width fit) still gate what is shown,
+        // so hiding here never fights the eviction layout.
+        if let Some(finger_up) = self
+            .view
+            .view(id!(panes.room_view.room_header.room_actions.members_btn))
+            .finger_up(actions)
+            && finger_up.was_tap()
+            && finger_up.is_over
+        {
+            self.members_user_wanted = !self.members_user_wanted;
+            self.sync_members_drawer(cx);
+            self.redraw(cx);
             return;
         }
 
@@ -1936,7 +3093,7 @@ impl WidgetMatchEvent for HomeScreen {
         let mut clicked_space = None;
         for (index, item) in self
             .view
-            .portal_list(id!(rail.spaces_list))
+            .portal_list(id!(panes.rail.spaces_list))
             .items_with_actions(actions)
         {
             let row = item.as_view();
@@ -1959,7 +3116,7 @@ impl WidgetMatchEvent for HomeScreen {
         let mut hover_changed = false;
         for (index, item) in self
             .view
-            .portal_list(id!(lobby.room_list_holder.room_list))
+            .portal_list(id!(panes.lobby.room_list_holder.room_list))
             .items_with_actions(actions)
         {
             let row = item.as_view();
@@ -1995,9 +3152,29 @@ impl WidgetMatchEvent for HomeScreen {
             self.redraw(cx);
         }
 
-        let message_input = self.view.text_input(id!(room_view.composer.message_input));
-        let send_button = self.view.button(id!(room_view.composer.send_button));
-        let submitted = send_button.clicked(actions) || message_input.returned(actions).is_some();
+        // The composer's two live controls. Emoji appends the
+        // mockup's own insert (`design/script.js`'s `emojiBtn` puts a
+        // 🙂 into the box); send submits, alongside the input's own
+        // Return key. Both are `View`s with a cursor, tapped like the
+        // rail tabs — an `Icon` reports no input at all.
+        let message_input = self.view.text_input(id!(panes.room_view.composer.message_input));
+        if let Some(finger_up) = self
+            .view
+            .view(id!(panes.room_view.composer.emoji_btn))
+            .finger_up(actions)
+            && finger_up.was_tap()
+            && finger_up.is_over
+        {
+            let text = message_input.text();
+            message_input.set_text(cx, &format!("{text}🙂"));
+            return;
+        }
+        let send_tapped = self
+            .view
+            .view(id!(panes.room_view.composer.send_btn))
+            .finger_up(actions)
+            .is_some_and(|finger_up| finger_up.was_tap() && finger_up.is_over);
+        let submitted = send_tapped || message_input.returned(actions).is_some();
         if submitted {
             let body = message_input.text();
             if !body.is_empty() && self.open_room_id.is_some() {
@@ -2043,7 +3220,7 @@ impl WidgetMatchEvent for HomeScreen {
                     // `_activeRoom.send(...)` returned `true`.
                     SendTextAction::Sent => {
                         self.view
-                            .text_input(id!(room_view.composer.message_input))
+                            .text_input(id!(panes.room_view.composer.message_input))
                             .set_text(cx, "");
                     }
                     SendTextAction::Failed(error) => {
@@ -2277,8 +3454,12 @@ mod tests {
             let layout = pane_layout(width);
             assert!(layout.members_visible, "members should fit at {width}");
             assert_eq!(layout.lobby_width, LOBBY_WIDTH);
-            // Timeline is the remainder and is above its minimum.
-            assert!(width - RAIL_WIDTH - layout.lobby_width - MEMBERS_WIDTH >= TIMELINE_MIN_WIDTH);
+            // Timeline is the remainder and is above its minimum, with
+            // the three pane separators taken out.
+            assert!(
+                width - RAIL_WIDTH - layout.lobby_width - MEMBERS_WIDTH - 3.0 * PANE_SEPARATOR_WIDTH
+                    >= TIMELINE_MIN_WIDTH
+            );
         }
     }
 
@@ -2288,19 +3469,26 @@ mod tests {
         assert!(!layout.members_visible);
         // Full lobby still leaves the timeline readable at 930px.
         assert_eq!(layout.lobby_width, LOBBY_WIDTH);
-        assert!(930.0 - RAIL_WIDTH - layout.lobby_width >= TIMELINE_MIN_WIDTH);
+        assert!(
+            930.0 - RAIL_WIDTH - layout.lobby_width - 2.0 * PANE_SEPARATOR_WIDTH
+                >= TIMELINE_MIN_WIDTH
+        );
     }
 
     #[test]
     fn threshold_is_the_sum_of_the_pane_tokens() {
-        let threshold = RAIL_WIDTH + LOBBY_WIDTH + TIMELINE_MIN_WIDTH + MEMBERS_WIDTH;
+        // Three separators with the drawer shown: rail|lobby,
+        // lobby|timeline, timeline|members.
+        let threshold =
+            RAIL_WIDTH + LOBBY_WIDTH + TIMELINE_MIN_WIDTH + MEMBERS_WIDTH + 3.0 * PANE_SEPARATOR_WIDTH;
         assert!(pane_layout(threshold).members_visible);
         assert!(!pane_layout(threshold - 1.0).members_visible);
     }
 
     #[test]
     fn lobby_stops_at_its_own_minimum() {
-        let layout = pane_layout(RAIL_WIDTH + LOBBY_MIN_WIDTH + TIMELINE_MIN_WIDTH);
+        // Two separators remain once the drawer is gone.
+        let layout = pane_layout(RAIL_WIDTH + LOBBY_MIN_WIDTH + TIMELINE_MIN_WIDTH + 2.0 * PANE_SEPARATOR_WIDTH);
         assert!(!layout.members_visible);
         assert_eq!(layout.lobby_width, LOBBY_MIN_WIDTH);
     }

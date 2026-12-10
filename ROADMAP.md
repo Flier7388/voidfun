@@ -672,6 +672,9 @@ half of the mockup.
 
 ### Already built
 
+*As the audit found it on 2026-12-10, before that day's three passes —
+see "Closed since the audit" below for what has landed since.*
+
 Rail with icon tabs, spaces as rail avatars, the account avatar opening
 settings; lobby with the room list and the DM tab; the three-pane frame;
 the member drawer with its Admins/Members split; room topic in the
@@ -714,9 +717,11 @@ typing row (0.5.0), Invite and Leave Room (0.6.0/0.3.0), room avatar
    which contradicts the mockup giving it permanent header space.
    Either the mockup is ahead of the plan or the backlog entry is
    wrong; the owner should pick one.
-5. **Room categories in the lobby.** The mockup groups rooms under
-   collapsible headings (`buildCategory`). The implementation renders
-   one flat list. Not in any milestone.
+5. ~~**Room categories in the lobby.**~~ **Built 2026-12-10.** The
+   mockup's collapsible `ROOMS` heading (`buildCategory`) is in the
+   lobby, chevron and all. It is still one category, because the
+   client has no notion of user-defined groups — the mockup does not
+   either, so that matches it exactly.
 6. **Appearance settings.** The settings dialog has an Appearance
    section. Nothing in this file covers theming or appearance options.
 7. **Copy room link.** In the room's overflow menu. Minor, but
@@ -729,32 +734,88 @@ typing row (0.5.0), Invite and Leave Room (0.6.0/0.3.0), room avatar
    `data-tip`. Nothing in the implementation has one, and 0.9.0's
    accessibility item mentions keyboard navigation only.
 
-### Specified in the mockup, missing from the implementation
+### Closed since the audit — 2026-12-10, three passes
 
-Not new scope — these have milestone homes — but worth stating plainly,
-because the 0.1.0 text above does not make the size of the remaining
-visual gap visible:
+The audit's "missing from the implementation" list is mostly spent.
+Done and verified on screen, with a dated report each:
 
-- **The room header is a name and a topic.** The mockup's has an
-  avatar and five controls (search, pins, call, members toggle, overflow
-  menu). None exist. In particular the member drawer has no toggle: it
-  is shown or hidden by room state alone.
-- **The composer is a text field and a Send button.** The mockup's has
-  attach, a contenteditable box with a room-aware placeholder, and an
-  emoji button.
-- **No popouts or modals exist at all.** The mockup specifies five
-  (create-space, room overflow, pins, and the settings / search /
-  feedback / topic overlays). Only the topic dialog has an equivalent,
-  and settings is a pane swap rather than a modal.
-- **The icon set is three files of twenty.** See the Known-open entry
-  below; the mockup's icons are stroked outlines and Makepad's loader
-  only fills `<path>`, so every one of them needs converting.
+- **The room header and the composer** were already built by the time
+  the audit was read — avatar, name, topic, five controls, attach,
+  room-aware placeholder, emoji, send. The audit text was stale when
+  written. Only hover feedback was missing, and that landed too
+  (`2026-12-10-icon-button-hover.md`).
+- **The rail is the mockup's ten controls**, icons in outlined
+  circles, with `.rail-item.is-active`'s left bar, filled circle and
+  `--primary-main` icon. **The lobby** has the mockup's titles and the
+  collapsible `ROOMS` heading
+  (`2026-12-10-rail-and-lobby-to-mockup.md`).
+- **The icon set is twenty Material Symbols**, Apache-2.0, replacing
+  the hand-drawn set (`2026-12-10-material-symbols-icon-set.md`).
+  Eleven are on screen; nine are wired to nothing yet.
+
+### Not yet matched — tracked
+
+What is left of the mockup, with where it belongs. None of it is
+guesswork: each line was read off a screenshot taken beside the
+mockup.
+
+Needs data this client does not fetch:
+
+- [ ] **Unread pills on room rows, and the inbox badge.** 0.5.0's
+      "Unread counters" item owns the data; this is its mockup
+      styling (`.unread-pill`, `.rail-badge`).
+- [ ] **The lock icon on a room row.** In the mockup it marks an
+      *invite* (`room.kind === 'invite'`), not encryption. Belongs
+      with 0.3.0's pending invites, which are currently invisible
+      entirely — see the Known-open entry below.
+
+Needs a pointer, and so cannot be verified here at all — synthesised
+input does not reach these XWayland windows:
+
+- [ ] **Hover states.** The mockup shifts a rail item 2px and shows
+      its marker, lightens a room row, and fills an icon button. The
+      icon-button hover is written but **unverified on screen**; the
+      rail and row hovers are not written.
+      **Acceptance:** a human confirms each by pointing at it.
+
+Never compared, because no screenshot yet had a room open:
+
+- [ ] **The room header, timeline, composer and member drawer against
+      the mockup.** Opening a room takes a click. Everything above was
+      compared pane by pane; this half has not been.
+
+Still true from the original audit:
+
+- [ ] **No popouts or modals exist.** The mockup specifies five
+      (create-space, room overflow, pins, and the settings / search /
+      feedback / topic overlays). Only the topic dialog has an
+      equivalent, and settings is a pane swap rather than a modal.
+- [ ] **Nine icons are wired to nothing** (`check`, `chevron-down`,
+      `chevron-right`, `dots`, `link`, `lock`, `phone`, `pin`, `x`)
+      and have never been drawn. They parse without error, which is
+      weaker than having seen them.
+- [ ] **Five rail controls are inert on purpose** — Explore, Add
+      Space, feedback, search, inbox. Faint icon, arrow cursor, no
+      handler, because none of their surfaces exist. Each becomes
+      live with the surface it opens; three of them (feedback, global
+      search, inbox) have no milestone at all — see the list above.
 
 ## Known open, unscheduled
 
 Found while working, too small or too unclear to be milestone items;
 recorded here so they aren't rediscovered.
 
+- **An unreachable homeserver at startup leaves a blank window.**
+  Found 2026-12-10 while `voidfun.net` was refusing connections
+  (`ConnectionReset` on `.well-known`). The restore fails, the session
+  is correctly *kept* — that is the 2026-12-10 fix working — but the
+  login screen is only shown on a `NotLoggedIn` action, which this
+  path never emits. So neither screen is mounted and the window stays
+  empty with no message, indefinitely. The app is not wedged: it
+  simply has no offline state. Needs one: a retry, or the login
+  screen with an explanation, or a banner over the last known data.
+  Not a regression from the session fix so much as a case it
+  uncovered.
 - **Two `404 M_NOT_FOUND` errors on every startup**, logged by
   `matrix_sdk::http_client` right after the initial room snapshot.
   Harmless so far — sync, the room list and the timeline all work — but
@@ -786,8 +847,13 @@ recorded here so they aren't rediscovered.
   dropped by Makepad. Split into one `<path>` per shape, it renders.
   See `CLAUDE.md` for the exact limits of that finding and
   `reports/2026-12-10-readability-pass-and-the-icon-subpath-trap.md`.
-  Seventeen of the twenty icons are not wired into the DSL yet and are
-  unverified on screen; several have the same disjoint-subpath shape.
+  **Superseded 2026-12-10:** the whole set is Material Symbols now
+  (`2026-12-10-material-symbols-icon-set.md`), and the subpath trap
+  still applies to it — `more_vert` and `mood` are split per shape for
+  exactly this reason. Nine of the twenty are still wired to nothing
+  and unverified on screen. That report also records a *second*
+  loader limit found the same day: `parse_svg_path` has no smooth
+  quadratic (`T`), and one of them voids the whole file.
 - ~~**The timeline pane is unusably narrow at a 930px window.**~~
   **Fixed 2026-12-10.** `pane_layout()` in `home_screen.rs` derives
   the three-pane widths from the theme tokens: the member drawer is

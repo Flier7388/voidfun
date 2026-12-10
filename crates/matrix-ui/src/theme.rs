@@ -59,12 +59,35 @@ live_design! {
     pub LOBBY_WIDTH = 290.0
     pub MEMBERS_WIDTH = 266.0
     pub HEADER_HEIGHT = 58.0
+    // The mockup separates its panes with 1px borders (`border-right` on
+    // the rail and lobby, `border-left` on the member drawer). Makepad
+    // has no single-side border on a `View`, so each separator is a
+    // 1px-wide `View` of its own in the root flow. Needed as a token
+    // because the pane-width budget in `home_screen.rs`'s `pane_layout`
+    // has to count them.
+    pub PANE_SEPARATOR_WIDTH = 1.0
     // Narrowest widths the panes are allowed to reach before the
     // eviction rules in `home_screen.rs` take over: the timeline stops
     // shrinking at `TIMELINE_MIN_WIDTH`, and the lobby at
     // `LOBBY_MIN_WIDTH`. Both are minimums, not defaults.
     pub TIMELINE_MIN_WIDTH = 420.0
     pub LOBBY_MIN_WIDTH = 220.0
+
+    // `design/style.css`'s `.overlay`: `rgba(0,0,0,0.6)` behind a
+    // dialog. `0x99` is that 0.6 as an alpha byte.
+    pub COLOR_SCRIM = #00000099
+
+    // Fully transparent, for a shape that has to keep its place in a
+    // layout while showing nothing — the rail's active-tab marker.
+    pub COLOR_TRANSPARENT = #00000000
+
+    // `design/style.css`'s `.rail-avatar`: every circle on the rail —
+    // icon tab, space and account alike — is 42px, and the stacks that
+    // hold them space their items 8px apart (`.rail-stack`'s `gap`).
+    pub RAIL_AVATAR_SIZE = 42.0
+    pub RAIL_ITEM_SPACING = 8.0
+    // `.rail-sep`: a 32px hairline between rail groups.
+    pub RAIL_SEPARATOR_WIDTH = 32.0
 
     // The mockup's inset room-row block is rounded, but that radius is
     // hard-coded on the row rule rather than being one of the `:root`
@@ -83,6 +106,64 @@ pub const LOBBY_WIDTH: f64 = 290.0;
 pub const MEMBERS_WIDTH: f64 = 266.0;
 pub const TIMELINE_MIN_WIDTH: f64 = 420.0;
 pub const LOBBY_MIN_WIDTH: f64 = 220.0;
+/// Mirror of the `PANE_SEPARATOR_WIDTH` DSL token above; the pane-width
+/// budget in `home_screen.rs` counts one per pane boundary.
+pub const PANE_SEPARATOR_WIDTH: f64 = 1.0;
+
+/// Height one space occupies in the rail's list: the `RAIL_AVATAR_SIZE`
+/// circle plus the `RAIL_ITEM_SPACING` margin each item carries. Needed
+/// in Rust because the rail sizes its space list to its contents — the
+/// mockup puts Explore and Add Space directly under the last space, so
+/// the list cannot simply fill the rail.
+pub const RAIL_SPACE_ROW_HEIGHT: f64 = 50.0;
+/// Everything on the rail that is not the space list, in pixels: the
+/// two 14px paddings, ten 42px circles (home, direct, explore, add,
+/// feedback, search, inbox, account — plus the two separators at 1px
+/// with 2px margins either side), and the 8px gaps between all twelve
+/// children.
+///
+/// Subtracting this from the window height gives the space list the
+/// room it may actually use. It has to be a number rather than a
+/// measurement because the height is applied before the rail is laid
+/// out; keep it in step with the rail's DSL by hand.
+///
+///   28 padding + 8*42 circles + 2*5 separators + 11*8 gaps = 462
+pub const RAIL_FIXED_HEIGHT: f64 = 462.0;
+
+/// Slack added to the space list's height when its contents fit. Its
+/// scroll bar appears as soon as the list believes one item is cut
+/// off, and an exactly-fitting height is close enough to that edge to
+/// trip it — which is how two spaces ended up with a scroll bar.
+pub const RAIL_SPACES_SLACK: f64 = 2.0;
+
+/// Rust mirrors of the four colour tokens the icon-button hover state
+/// swaps at run time, as packed `0xRRGGBBAA` for [`Vec4::from_u32`].
+/// The mockup's `.icon-btn` rests on its pane's surface with a dim icon
+/// and, on hover, takes the raised fill and the full-strength icon
+/// colour. Written twice for the same reason the metrics above are: a
+/// DSL constant cannot be read from Rust, and the hover colours are
+/// chosen per event rather than declared.
+pub const COLOR_SURFACE_CONTAINER: u32 = 0x2626_26FF;
+/// See [`COLOR_SURFACE_CONTAINER`].
+pub const COLOR_SURFACE_CONTAINER_HOVER: u32 = 0x3333_33FF;
+/// See [`COLOR_SURFACE_CONTAINER`].
+pub const COLOR_ON_CONTAINER: u32 = 0xF2F2_F2FF;
+/// See [`COLOR_SURFACE_CONTAINER`]. `0x99` is the mockup's `0.6` alpha.
+pub const COLOR_ON_CONTAINER_DIM: u32 = 0xF2F2_F299;
+
+/// Rust mirrors of the colours the rail's active tab swaps: the
+/// mockup's `.rail-item.is-active` fills its circle, turns its icon
+/// `--primary-main` and shows a bar at the rail's edge, and which tab
+/// is active is known only at run time.
+pub const COLOR_BG_CONTAINER: u32 = 0x1A1A_1AFF;
+/// See [`COLOR_BG_CONTAINER`].
+pub const COLOR_BG_CONTAINER_HOVER: u32 = 0x2626_26FF;
+/// See [`COLOR_BG_CONTAINER`].
+pub const COLOR_PRIMARY_MAIN: u32 = 0xBDB6_ECFF;
+/// See [`COLOR_BG_CONTAINER`]. Alpha zero: the marker keeps its place
+/// in the row while showing nothing, so the circle beside it does not
+/// move when the active tab changes.
+pub const COLOR_TRANSPARENT: u32 = 0x0000_0000;
 
 /// The eight avatar colours from the mockup's `colorMXID.js`, in its own
 /// order, as packed `0xRRGGBBAA`. Chosen per user by

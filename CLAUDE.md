@@ -101,9 +101,34 @@ like deliberate design on screen:
     the rule is not "only the last subpath wins", and counters do not
     need splitting.
   The mechanism is unknown and guessing at it is what cost the money.
-  Ruled out by test: the path data itself, `H`/`V` shorthand (the
-  parser in `parse_svg_path` handles the full SVG command set), and
+  Ruled out by test: the path data itself, `H`/`V` shorthand, and
   sub-pixel bar width.
+- **`viewBox` is ignored, so an icon is scaled by its own ink.**
+  `parse_and_cache_path` takes the bounding box from the path geometry
+  and `hull`s it across every `<path>`; nothing ever reads the
+  `viewBox`. `icon_walk: {width: 19.0}` therefore means "make this
+  icon's *ink* 19px wide", not "draw this 24px icon at 19px". Material
+  Symbols fill anywhere from 160 to 800 units of their 960 canvas, so
+  dropped in as-is they render at visibly different sizes — the plus
+  half again too big beside the compass, and `more_vert` (160 wide,
+  640 tall) would come out 76px tall. Every icon in
+  `resources/icons/` therefore opens with a zero-area `<path>` across
+  the canvas corners, which draws nothing and fixes the bounding box
+  to the full canvas. **Any new icon needs that marker**, or it will
+  quietly be the wrong size.
+- **`parse_svg_path` does *not* handle the full SVG command set.** An
+  earlier version of the line above said it did; that was wrong, and
+  2026-12-10's Material Symbols import disproved it. The `Cmd` enum in
+  `makepad-draw/src/icon_atlas.rs` has Move, Hor, Vert, Line, Cubic,
+  CubicSmooth, Arc, Quadratic and Close — **there is no smooth
+  quadratic (`T`)**, which Material Symbols use constantly. One `T`
+  fails the whole file with `Error in SVG Path Unexpected character 84
+  - T`, then `No SVG path tag found`, and the icon is silently absent;
+  with enough of them the window comes up blank. Any icon from an
+  outside set has to be re-emitted as absolute `M`/`L`/`C`/`Q`/`Z`
+  first. The converter that did it is
+  `reports/2026-12-10-material-symbols-icon-set.md`'s
+  `normalize_path.py`.
 - **The room-row icon was transcribed at the wrong size.** `design/
   style.css`'s `.room-avatar .icon` is 15px; the port used 11px. When an
   icon looks wrong, check the mockup's own size rule before touching
@@ -225,15 +250,26 @@ defect: the glyph trailing member names is the 💕 tuwunel writes into a
 display name at registration. Day separators between message groups
 landed after that, pulled forward from 0.4.0 by the owner.
 
-Open: seventeen of the twenty icons in `resources/icons/` are not wired
-into any DSL and have never been on screen — suspect the ones with
-disjoint islands in a single `<path>` (`dots`, `smile`, `link`,
-`search`, `pin`, `lock`, `compass`, `inbox`). Fixing them is mechanical
-and belongs with the widgets that need them, not before. The owner's own
-generated set in `svg/` is stroke-based and will not render as authored.
+Three more passes landed later on 2026-12-10, each with a report:
+hover on the live icon buttons, the rail and lobby brought to the
+mockup (ten rail controls, outlined circles, the mockup's active-tab
+bar, `Home`/`Direct Messages` titles, the collapsible `ROOMS`
+heading), and **the icon set replaced with twenty Material Symbols**
+(Apache-2.0, `resources/icons/LICENSE`). Converters live in `tools/`.
+
+Open: nine of the twenty icons (`check`, `chevron-down`,
+`chevron-right`, `dots`, `link`, `lock`, `phone`, `pin`, `x`) are not
+wired into any DSL and have never been on screen. They parse without
+error, which is weaker than having seen them; `dots` carries the
+disjoint-subpath split. Wiring them belongs with the widgets that need
+them. The owner's own generated set in `svg/` is stroke-based and will
+not render as authored.
+
 `BadAtom` is still undiagnosed and is an 0.1.0 blocker in substance.
-`ROADMAP.md` has a dated audit of `design/` against the milestones; it
-is a map for 0.2.0+, not a work queue.
+`ROADMAP.md`'s dated audit of `design/` now carries a tracked list of
+what is still not the mockup, and why each item is stuck (needs server
+data, needs a pointer, or was never compared because no screenshot had
+a room open).
 
 ## State as of 2026-12-09
 

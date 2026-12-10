@@ -42,3 +42,9 @@ rustc-ice-*.txt
 
 # Downloaded CI build artifacts kept locally for manual testing (99 MB).
 /reports/windows-build-*/
+
+# Generated knowledge-graph output (5 MB, rebuildable from the repo).
+/graphify-out/
+
+# Timestamped backup copies left beside a source file during a UI pass.
+**/*.bak-*

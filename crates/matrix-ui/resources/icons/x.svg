@@ -1,3 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <path d="M6.71 5.29 L18.71 17.29 L17.29 18.71 L5.29 6.71 Z M6.71 18.71 L5.29 17.29 L17.29 5.29 L18.71 6.71 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+  <path d="M0 -960L960 0"/>  <!-- canvas bounds, zero area: see LICENSE -->
+  <path d="M256 -200L200 -256L424 -480L200 -704L256 -760L480 -536L704 -760L760 -704L536 -480L760 -256L704 -200L480 -424L256 -200Z"/>
 </svg>

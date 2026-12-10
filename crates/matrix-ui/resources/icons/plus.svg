@@ -1,3 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <path d="M11 4 H13 V11 H20 V13 H13 V20 H11 V13 H4 V11 H11 V4 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960">
+  <path d="M0 -960L960 0"/>  <!-- canvas bounds, zero area: see LICENSE -->
+  <path d="M440 -440L200 -440L200 -520L440 -520L440 -760L520 -760L520 -520L760 -520L760 -440L520 -440L520 -200L440 -200L440 -440Z"/>
 </svg>

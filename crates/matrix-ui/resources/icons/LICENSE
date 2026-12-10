@@ -1,0 +1,39 @@
+The icons in this directory are Material Symbols (Outlined) by Google,
+taken from https://fonts.google.com/icons and the google/material-design-icons
+repository, and used under the Apache License 2.0.
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Each file is one Material Symbol's path geometry, unchanged except as
+noted below. Material's own name is given where it differs from the
+file name:
+
+    check.svg          check              paperclip.svg  attach_file
+    chevron-down.svg   keyboard_arrow_down   phone.svg    call
+    chevron-right.svg  chevron_right      pin.svg        push_pin
+    compass.svg        explore            plus.svg       add
+    dots.svg           more_vert          search.svg     search
+    hash.svg           numbers            send.svg       send
+    home.svg           home               smile.svg      mood
+    inbox.svg          inbox              star.svg       star
+    link.svg           link               user.svg       person
+    lock.svg           lock               x.svg          close
+
+Every file opens with a `<path>` marked "canvas bounds". It is a
+degenerate line across the canvas: zero area, so it draws nothing, and
+its only job is to make the icon's bounding box the whole 960x960 (or
+24x24) canvas. Makepad's loader ignores `viewBox` entirely and scales
+an icon by the extent of its own geometry, so without this marker each
+icon is blown up until its *ink* fills the requested box — and since
+Material's icons fill anywhere from 160 to 800 units of their canvas,
+they came out at wildly different sizes next to each other.
+
+Two files are re-expressed, not redrawn: `dots.svg` and `smile.svg` hold
+several disjoint shapes, which Material ships inside a single `<path>`.
+Makepad's icon loader silently drops some disjoint subpaths that share
+one `<path>` (see `CLAUDE.md`), so each separate shape was moved into a
+`<path>` of its own. The geometry is unchanged, and a contour that cuts
+a hole in another stays with it — splitting those would fill the hole.
+
+The icons this set replaced were hand-drawn for this project and are
+kept in `../icons.bak-2026-12-10-pre-material/`.

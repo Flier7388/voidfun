@@ -22,7 +22,10 @@ crates/matrix-client    matrix-sdk wrapper (login, sync, rooms, timeline)
 crates/matrix-storage   matrix-sdk-sqlite store + session persistence
 crates/matrix-ui        the Makepad app  <- most UI work happens here
 crates/feedback-dto     shared DTOs
-flutter/                the OLD Dart UI. Being replaced, NOT deleted.
+                        (the OLD Dart UI lived in `flutter/` until
+                        2026-12-10 — deleted, recoverable from git
+                        history; Rust comments still cite it as the
+                        spec it was)
 nix/flake.nix           devShells (see below)
 git/                    four reference Matrix clients, read-only prior art
 design/                 the visual spec the theme tokens come from
@@ -58,6 +61,10 @@ makepad shell for the workspace-wide steps.
 
 That shell is needed **at run time too, not just to build** — outside it
 the binary panics with `can't load LibEGL`.
+
+`./nix#flutter` still exists but has nothing left to build since the
+Dart UI was deleted on 2026-12-10; it was kept out of that change on
+purpose, so removing it is a separate, deliberate edit to `flake.nix`.
 
 Don't merge the devShells. `./nix#flutter` is heavy (GTK/GStreamer);
 mixing it into everyday use caused repeated disk-full incidents.

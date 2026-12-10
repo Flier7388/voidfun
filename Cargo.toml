@@ -5,23 +5,17 @@ members = [
     "crates/matrix-storage",
     "crates/feedback-dto",
     "crates/matrix-client",
-    # The Makepad UI, and the app's actual binary. Unlike the retired
-    # `flutter/rust` bridge crate, this one IS a workspace member: there
-    # is no foreign build tool owning its manifest any more, so it gets
-    # `cargo check`/`clippy`/`test --workspace` and the workspace lints
-    # for free — which the excluded bridge crate never did, despite
-    # being the riskiest crate in the project.
+    # The Makepad UI, and the app's actual binary. Every crate here is a
+    # real member: no foreign build tool owns any manifest in this
+    # workspace any more, so all of them get `cargo check`/`clippy`/
+    # `test --workspace` and the workspace lints for free.
+    #
+    # Until 2026-12-10 this list carried an `exclude = ["flutter/rust"]`
+    # beside it, for the `flutter_rust_bridge_codegen` bridge crate that
+    # Cargo would otherwise have tried to adopt. The Dart UI and its
+    # bridge were deleted that day; the exclusion went with them.
     "crates/matrix-ui",
 ]
-# `flutter/rust` (the `app_bridge` crate scaffolded by
-# `flutter_rust_bridge_codegen`) is deliberately excluded, not a member:
-# Cargo auto-detects an enclosing workspace by walking up directories, and
-# without this exclusion it errors with "believes it's in a workspace when
-# it's not" (verified locally running `flutter_rust_bridge_codegen generate`
-# on 2026-11-06). Exclusion — not membership — keeps frb's own manifest and
-# Cargokit build integration unconflicted with this workspace, per
-# docs/ARCHITECTURE.md.
-exclude = ["flutter/rust"]
 
 [workspace.package]
 version = "0.1.0"

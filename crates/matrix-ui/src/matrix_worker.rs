@@ -755,6 +755,22 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 password,
                 store_path,
             } => {
+                // A password login always mints a *new* device, so any
+                // store left on disk belongs to a different device and
+                // will fail matrix-sdk's "account in the store doesn't
+                // match the account in the constructor" guard (observed
+                // on Windows 2026-12-11: expected `mEgiBJ4E2a`, got
+                // `9uItqAkPgZ`). Clear it up front rather than waiting
+                // for that failure. Safe to do: reaching `Login` means no
+                // session was restored, so whatever is on disk is not
+                // something the app could otherwise be using. This gap
+                // became reachable when the restore path was narrowed on
+                // 2026-12-10 to keep a session through transient
+                // failures (`ClientError::is_auth_rejection`): the stale
+                // store now survives that failed restore too, and the
+                // next login walks into the guard. See `clear_session`'s
+                // doc comment for the history of this exact error.
+                clear_session().await;
                 match MatrixClient::login(
                     &homeserver_url,
                     &username,
@@ -782,12 +798,11 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                         });
                     }
                     Err(e) => {
-                        // Mirrors `login_screen.dart`'s catch block:
-                        // unconditionally wipe any store a failed attempt
-                        // left behind, so a retry (even with the
-                        // *correct* password) doesn't inherit a
-                        // half-created device the homeserver already
-                        // knows about but this store doesn't match.
+                        // A failed attempt can still leave a partially
+                        // created store behind, so wipe it here as well
+                        // as up front -- the pre-login clear above means
+                        // this is no longer the only guard, just cleanup
+                        // for this specific failure.
                         clear_session().await;
                         Cx::post_action(LoginAction::Failure(e.to_string()));
                     }

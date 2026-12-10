@@ -4,7 +4,10 @@
 
 [global]
 server_name = "localhost"
-database_path = "/home/lor1kos/matrix/local-server/data"
+# Absolute, and updated 2026-12-09 when the working tree moved to
+# /home/lor1kos/matrix/matrix — the old value pointed one level up and
+# would have silently started the server on an empty database.
+database_path = "/home/lor1kos/matrix/matrix/local-server/data"
 
 address = ["127.0.0.1"]
 port = [6167]

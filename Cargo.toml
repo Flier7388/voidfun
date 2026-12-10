@@ -5,6 +5,13 @@ members = [
     "crates/matrix-storage",
     "crates/feedback-dto",
     "crates/matrix-client",
+    # The Makepad UI, and the app's actual binary. Unlike the retired
+    # `flutter/rust` bridge crate, this one IS a workspace member: there
+    # is no foreign build tool owning its manifest any more, so it gets
+    # `cargo check`/`clippy`/`test --workspace` and the workspace lints
+    # for free — which the excluded bridge crate never did, despite
+    # being the riskiest crate in the project.
+    "crates/matrix-ui",
 ]
 # `flutter/rust` (the `app_bridge` crate scaffolded by
 # `flutter_rust_bridge_codegen`) is deliberately excluded, not a member:
@@ -39,6 +46,15 @@ serde_json = "1.0.154"
 # --- Errors & diagnostics ---
 thiserror = "2.0.21"
 tracing = "0.1.44"
+# The `tracing` *consumer*. Without a subscriber installed, every
+# `tracing` event in this workspace and in `matrix-sdk` (which logs all
+# of its sync and HTTP activity through `tracing`, nothing else) is
+# discarded, and `RUST_LOG` has no effect at all — 45 seconds of running
+# the app produced zero diagnostic output, which is how an empty room
+# list stayed unexplainable. Already in `Cargo.lock` transitively, so
+# this adds a direct dependency, not a new one to the build closure.
+# `env-filter` is what makes `RUST_LOG` work; it is not on by default.
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [workspace.lints.rust]
 # Every publicly reachable item must carry rustdoc. Forces the
@@ -54,4 +70,15 @@ unsafe_code = "deny"
 # priority than individual lints in the same table (even across tables)
 # or it refuses to compile the manifest (verified locally).
 unused = { level = "warn", priority = -1 }
-rust_2024_compatibility = { level = "warn", priority = -1 }
+# `rust_2024_compatibility` was removed on 2026-12-09. It is a *migration*
+# group: it reports places whose meaning would change when a crate moves
+# to edition 2024. This workspace is already `edition = "2024"` above, so
+# the migration is done and every lint in the group now describes
+# behaviour that is simply in effect — pure noise.
+#
+# Concretely it fired `tail_expr_drop_order` three times, on each
+# `async_stream::stream!` containing a `tokio::select!` (`room.rs`,
+# `timeline.rs` ×2), saying a binding "will be dropped later as of
+# Edition 2024" — which it already is. Those three were the only
+# warnings `matrix-client` produced, and the group blocked CI's
+# `clippy -- -D warnings` for no benefit.

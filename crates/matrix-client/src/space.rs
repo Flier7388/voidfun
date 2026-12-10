@@ -62,10 +62,25 @@ impl MatrixClient {
     /// Returns the current top-level joined spaces, plus a stream that
     /// yields a fresh full snapshot every time the list changes (space
     /// joined/left) — the reactive counterpart to [`MatrixClient::spaces`].
+    ///
+    /// Unlike [`MatrixClient::subscribe_rooms`], this needs no second
+    /// trigger source for state changes: `SpaceService` already spawns an
+    /// infinite background task over `subscribe_to_all_room_updates()`
+    /// and rebuilds its observable vector from it (verified in
+    /// matrix-sdk-ui 0.19.1's `spaces/mod.rs`), so a space being renamed
+    /// does reach this stream. That is also where the pattern in
+    /// `room.rs`'s `room_snapshots` came from — it is upstream's own
+    /// answer to the same problem, applied one layer lower.
     pub async fn subscribe_top_level_joined_spaces(
         &self,
-    ) -> (Vec<SpaceSummary>, impl Stream<Item = Vec<SpaceSummary>> + use<'_>) {
-        let (items, diffs) = self.space_service.subscribe_to_top_level_joined_spaces().await;
+    ) -> (
+        Vec<SpaceSummary>,
+        impl Stream<Item = Vec<SpaceSummary>> + use<'_>,
+    ) {
+        let (items, diffs) = self
+            .space_service
+            .subscribe_to_top_level_joined_spaces()
+            .await;
         let initial = items.iter().map(to_summary).collect();
         let mut state = items;
         let snapshots = diffs.map(move |batch| {
@@ -116,6 +131,7 @@ impl MatrixClient {
             .map(|room| RoomSummary {
                 room_id: room.room_id.to_string(),
                 display_name: room.display_name,
+                topic: room.topic,
             })
             .collect())
     }
@@ -143,9 +159,8 @@ mod tests {
         server
             .sync_room(
                 &client.client,
-                JoinedRoomBuilder::new(space_room_id).add_state_event(
-                    factory.create(user_id, RoomVersionId::V1).with_space_type(),
-                ),
+                JoinedRoomBuilder::new(space_room_id)
+                    .add_state_event(factory.create(user_id, RoomVersionId::V1).with_space_type()),
             )
             .await;
 
@@ -175,9 +190,8 @@ mod tests {
         server
             .sync_room(
                 &client.client,
-                JoinedRoomBuilder::new(space_id).add_state_event(
-                    factory.create(user_id, RoomVersionId::V1).with_space_type(),
-                ),
+                JoinedRoomBuilder::new(space_id)
+                    .add_state_event(factory.create(user_id, RoomVersionId::V1).with_space_type()),
             )
             .await;
         server

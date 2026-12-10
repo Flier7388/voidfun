@@ -1,5 +1,5 @@
 {
-  description = "Matrix client — Rust backend (matrix-rust-sdk) + Flutter UI";
+  description = "Matrix client — Rust backend (matrix-rust-sdk) + Makepad UI";
 
   # Lives in `nix/`, not the repo root, and deliberately so (moved
   # 2026-11-15) — this is the actual root cause of the recurring
@@ -80,6 +80,62 @@
             openssl
             sqlite
           ];
+        };
+
+        # The Makepad UI (`crates/matrix-ui`). A third shell rather than
+        # additions to `devShells.default`, following the same split
+        # rationale as the comment above: the plain Rust shell stays
+        # graphics-free so `cargo test -p matrix-client` never pays for
+        # a GPU/audio closure.
+        #
+        # Deliberately NOT `devShells.flutter` (which does carry libGL,
+        # wayland and X11): that shell exists only because of `sysprof`
+        # and drags the ~60GiB GTK4/GStreamer closure behind it. Makepad
+        # needs none of that. On Linux desktop it hard-links exactly
+        # five system libraries — `X11`, `Xcursor`, `GLX`, `asound`,
+        # `pulse` — verified by reading makepad-platform 1.0.0's own
+        # `#[link(name = ..)]` attributes under `src/os/linux/`
+        # (2026-12-09), not guessed from a README.
+        devShells.makepad = pkgs.mkShell {
+          buildInputs = with pkgs; [
+            # --- Rust (matches rust-toolchain.toml's channel) ---
+            rustc
+            cargo
+            rust-analyzer
+            clippy
+            rustfmt
+
+            # --- matrix-sdk (rustls-based TLS; see crates/matrix-client) ---
+            openssl
+            sqlite
+
+            # --- Makepad: window, cursor, GL context ---
+            # `libGL` is what provides `libGLX.so`, which
+            # `src/os/linux/x11/glx_sys.rs` links by name.
+            libGL
+            xorg.libX11
+            xorg.libXcursor
+
+            # --- Makepad: audio (linked unconditionally on Linux, even
+            # though this app plays nothing yet) ---
+            alsa-lib
+            libpulseaudio
+          ];
+
+          # `buildInputs` is enough for the *linker*, but the finished
+          # binary still has to find these at run time, and a plain
+          # `mkShell` sets no `LD_LIBRARY_PATH`. Without this,
+          # `cargo run` links fine and then dies on startup with
+          # "libGLX.so: cannot open shared object file".
+          shellHook = ''
+            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [
+              pkgs.libGL
+              pkgs.xorg.libX11
+              pkgs.xorg.libXcursor
+              pkgs.alsa-lib
+              pkgs.libpulseaudio
+            ]}:$LD_LIBRARY_PATH"
+          '';
         };
 
         devShells.flutter = pkgs.mkShell {

@@ -1,0 +1,63 @@
+[package]
+name = "matrix-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# The application itself; never published.
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+name = "matrix_ui"
+# `app_main!` (makepad-platform) expands to `pub fn app_main()`, not to a
+# `fn main()`, so the entry point has to live in a lib the thin `main.rs`
+# binary calls into. That is also how makepad's own examples and
+# `git/robrix` are laid out.
+path = "src/lib.rs"
+
+[[bin]]
+name = "matrix-client"
+path = "src/main.rs"
+
+[dependencies]
+# crates.io, pinned to a real release — deliberately NOT the git fork
+# `git/robrix` uses (`kevinaboos/makepad`, branch
+# `modal_keyboard_shift_robrix`): `deny.toml` sets `sources.allow-git = []`
+# workspace-wide, so a git dependency here would be a policy exception
+# needing its own written justification. 1.0.0 is what the UI draft in
+# `examples/makepad-ui-draft` was compile-checked against (2026-12-04).
+makepad-widgets = "1.0.0"
+
+# The whole point of the port: the UI talks to this crate directly, with
+# no bridge layer and no mirror structs in between (see
+# `docs/ARCHITECTURE.md`).
+matrix-client = { path = "../matrix-client" }
+
+# Runtime for the worker task. `rt-multi-thread` because `matrix-sdk`'s
+# sync service spawns its own tasks; `time` for the backfill retry
+# delays; `sync` for the oneshot/mpsc channels carrying requests in.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+# Lock-free queues the worker pushes snapshots into and the UI thread
+# drains in `handle_signal` — the same primitive `git/robrix` uses for
+# this hand-off, rather than a mutex the render thread could block on.
+crossbeam-queue = "0.3"
+# Per-platform app-data directory for the session file and the
+# `matrix-sdk-sqlite` store, replacing Flutter's `path_provider`.
+directories = "6"
+# Message timestamps are `origin_server_ts` milliseconds and the mockup
+# wants them as local `HH:MM`. chrono 0.4.45 is already in the dependency
+# tree via `matrix-sdk-ui`, so this adds nothing to the closure.
+chrono = "0.4"
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+# Only the binary crate installs a subscriber (see `lib.rs`'s `run`) —
+# library crates must never install one, or an embedder loses control of
+# its own logging. This workspace's libraries only ever *emit*.
+tracing-subscriber = { workspace = true }

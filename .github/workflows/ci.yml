@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Only `flutter-windows-build` is gated on this; the two Makepad
+  # release builds (Linux and Windows) run on push/PR with the checks.
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: rustfmt
       - run: cargo fmt --all -- --check
@@ -28,10 +31,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: dtolnay/rust-toolchain@1.96.0
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # `cargo check` and `cargo clippy` don't link, so they'd pass on a
+      # bare runner; `cargo test --workspace` builds matrix-ui's test
+      # binary, which *does* link Makepad and fails with
+      # `cannot find -lX11/-lXcursor/-lasound/-lpulse` without these.
+      # The list mirrors nix/flake.nix's `devShells.makepad` buildInputs
+      # one-for-one — that set came from reading makepad-platform
+      # 1.0.0's own `#[link(name = ..)]` attributes, so keep the two in
+      # step. No libssl-dev: matrix-sdk is rustls-based (no openssl-sys
+      # in Cargo.lock) and SQLite is `bundled-sqlite`, compiled from
+      # source.
+      - name: install Makepad's link-time deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libgl1-mesa-dev libasound2-dev libpulse-dev
       - name: cargo check
         run: cargo check --workspace --all-targets --locked
       - name: cargo clippy
@@ -39,12 +58,74 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
-  flutter-windows-build:
-    name: flutter build windows
+  makepad-windows-build:
+    name: makepad build windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: Swatinem/rust-cache@v2
+      # The package is `matrix-ui`, the binary is `matrix-client`
+      # (`--bin matrix-ui` fails). No extra system deps on Windows:
+      # makepad-platform links win32/d3d11, which the runner has — the
+      # X11/ALSA/Pulse libs the Linux jobs install are Linux-only.
+      - run: cargo build --release --bin matrix-client --locked
+      # Replaces the Flutter artifact as the thing the owner actually
+      # clicks: click paths can't be synthesised on their Linux desktop
+      # (XWayland) and their Windows machine is only intermittently
+      # powered, so CI handing over a ready .exe is the whole
+      # verification route for opening a room, hover/selected states,
+      # the timeline and sending.
+      #
+      # UNVERIFIED: whether this bare .exe finds Makepad's own fonts and
+      # shaders at run time, or whether it needs `cargo-makepad`'s
+      # packaging step to bundle them. If it starts with a missing-
+      # resource error, that's the fix to add here — not a code bug.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrix-client-windows
+          path: target/release/matrix-client.exe
+          retention-days: 14
+
+  makepad-linux-build:
+    name: makepad build linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: Swatinem/rust-cache@v2
+      # Same link-time deps `check-clippy-test` installs: a release build
+      # links Makepad too, so without them it dies here with
+      # `cannot find -lX11` etc. See that job's comment for the list's
+      # provenance; `--bin` is `matrix-client`, as the Windows job notes.
+      - name: install Makepad's link-time deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libgl1-mesa-dev libasound2-dev libpulse-dev
+      - run: cargo build --release --bin matrix-client --locked
+      # The Linux half of the same verification route the Windows
+      # artifact gives the owner: a build they can run without a local
+      # toolchain. The run-time font/shader caveat documented above
+      # applies here identically.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrix-client-linux
+          path: target/release/matrix-client
+          retention-days: 14
+
+  # The old Dart UI. Being replaced by Makepad, NOT deleted, so this
+  # stays runnable — but no longer on every push/PR: it's a ~10-minute
+  # Flutter+Cargokit build of a UI nobody is changing. Run it from the
+  # Actions tab if a Flutter regression ever needs checking.
+  flutter-windows-build:
+    name: flutter build windows (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.96.0
       - uses: Swatinem/rust-cache@v2
       # Pinned to the same Flutter version the project's Nix devShell
       # resolves (`flutter --version` under `.#flutter`, checked
@@ -67,7 +148,9 @@ jobs:
       # get hold of it short of owning a Windows machine to build on.
       - uses: actions/upload-artifact@v4
         with:
-          name: matrix-client-windows
+          # Distinct from the Makepad job's artifact, which has taken
+          # over the plain `matrix-client-windows` name.
+          name: matrix-client-windows-flutter
           path: flutter/build/windows/x64/runner/Release/
           retention-days: 14
 
@@ -98,3 +181,9 @@ jobs:
   # the retired `iced` UI spike (see examples/legacy-iced-ui-spike and
   # docs/ARCHITECTURE.md). It will come back once the Rust↔Flutter FFI
   # crate exists and Android is confirmed as a target platform.
+
+  # NOTE: the `dtolnay/rust-toolchain@<version>` pins above read 1.95.0
+  # until 2026-12-09, which contradicted rust-toolchain.toml's 1.96.0
+  # floor — `matrix-sdk`'s own declared `rust-version`. The `@ref` wins
+  # over the toolchain file whenever it names a version, so CI really
+  # was building below the stated MSRV; bumped to 1.96.0 to match.

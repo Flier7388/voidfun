@@ -5,7 +5,9 @@ use futures_util::{Stream, StreamExt};
 use matrix_sdk::ruma::RoomId;
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
 use matrix_sdk_base::crypto::types::events::UtdCause;
-use matrix_sdk_ui::timeline::{EncryptedMessage, MsgLikeKind, RoomExt, Timeline, TimelineItemContent};
+use matrix_sdk_ui::timeline::{
+    EncryptedMessage, MsgLikeKind, RoomExt, Timeline, TimelineDetails, TimelineItemContent,
+};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +26,11 @@ use crate::error::ClientError;
 pub struct TimelineMessage {
     /// The sending user's ID.
     pub sender: String,
+    /// The sender's display name, if the room membership state made it
+    /// available through the timeline item's own profile. `None` simply
+    /// means the SDK did not supply one; the UI falls back to the localpart
+    /// of [`sender`] instead of issuing a separate profile request.
+    pub sender_display_name: Option<String>,
     /// The message's plain-text body, or a placeholder like "🔒 Unable
     /// to decrypt message (…)" if it couldn't be decrypted.
     pub body: String,
@@ -156,8 +163,13 @@ fn as_timeline_message(item: &matrix_sdk_ui::timeline::TimelineItem) -> Option<T
         MsgLikeKind::UnableToDecrypt(_) => "🔒 Unable to decrypt message".to_owned(),
         _ => return None,
     };
+    let sender_display_name = match event.sender_profile() {
+        TimelineDetails::Ready(profile) => profile.display_name.clone(),
+        _ => None,
+    };
     Some(TimelineMessage {
         sender: event.sender().to_string(),
+        sender_display_name,
         body,
         timestamp_ms: event.timestamp().0.into(),
     })
@@ -170,7 +182,10 @@ impl RoomTimeline {
     /// live-updating view.
     pub async fn messages(&self) -> Vec<TimelineMessage> {
         let (items, _updates) = self.timeline.subscribe().await;
-        items.iter().filter_map(|item| as_timeline_message(item)).collect()
+        items
+            .iter()
+            .filter_map(|item| as_timeline_message(item))
+            .collect()
     }
 
     /// Returns the timeline's current plain-text messages, plus a stream
@@ -199,7 +214,10 @@ impl RoomTimeline {
     /// lifetime directly.
     pub async fn subscribe_messages(
         &self,
-    ) -> (Vec<TimelineMessage>, impl Stream<Item = Vec<TimelineMessage>> + use<'_>) {
+    ) -> (
+        Vec<TimelineMessage>,
+        impl Stream<Item = Vec<TimelineMessage>> + use<'_>,
+    ) {
         let (items, diffs) = self
             .timeline
             .subscribe_filter_map(|item| as_timeline_message(&item))
@@ -293,5 +311,72 @@ impl RoomTimeline {
             .send(RoomMessageEventContent::text_plain(body).into())
             .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::{room_id, user_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_test::{JoinedRoomBuilder, event_factory::EventFactory};
+
+    use crate::client::test_support::test_client;
+
+    #[tokio::test]
+    async fn timeline_message_includes_sender_display_name_when_available() {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+
+        let client = test_client(&server).await;
+        let room_id = room_id!("!test:example.org");
+        let sender = user_id!("@alice:example.org");
+        let factory = EventFactory::new();
+
+        server
+            .sync_room(
+                &client.client,
+                JoinedRoomBuilder::new(room_id)
+                    .add_state_event(factory.member(sender).display_name("Alice"))
+                    .add_timeline_event(factory.text_msg("hello").sender(sender)),
+            )
+            .await;
+
+        let timeline = client.timeline_for(room_id.as_str()).await.unwrap();
+        let messages = timeline.messages().await;
+
+        assert_eq!(messages.len(), 1);
+        let message = &messages[0];
+        assert_eq!(message.sender, "@alice:example.org");
+        assert_eq!(message.sender_display_name.as_deref(), Some("Alice"));
+        assert_eq!(message.body, "hello");
+    }
+
+    #[tokio::test]
+    async fn timeline_message_has_no_display_name_when_profile_lacks_one() {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+
+        let client = test_client(&server).await;
+        let room_id = room_id!("!test:example.org");
+        let sender = user_id!("@bob:example.org");
+        let factory = EventFactory::new();
+
+        server
+            .sync_room(
+                &client.client,
+                JoinedRoomBuilder::new(room_id)
+                    .add_state_event(factory.member(sender))
+                    .add_timeline_event(factory.text_msg("hi").sender(sender)),
+            )
+            .await;
+
+        let timeline = client.timeline_for(room_id.as_str()).await.unwrap();
+        let messages = timeline.messages().await;
+
+        assert_eq!(messages.len(), 1);
+        let message = &messages[0];
+        assert_eq!(message.sender, "@bob:example.org");
+        assert_eq!(message.sender_display_name, None);
+        assert_eq!(message.body, "hi");
     }
 }

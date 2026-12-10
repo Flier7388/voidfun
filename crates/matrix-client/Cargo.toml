@@ -69,15 +69,27 @@ async-stream = "0.3"
 tokio-util = "0.7"
 # `select!`/`pin!` for the same cancellation race — needs to be a direct
 # dependency (not just transitive via matrix-sdk) for the macros to
-# resolve `tokio::` paths in this crate.
-tokio = { version = "1", default-features = false, features = ["macros"] }
+# resolve `tokio::` paths in this crate. `sync` is for
+# `broadcast::Receiver`, the type `Client::subscribe_to_all_room_updates`
+# hands back (see `room.rs`'s `room_snapshots`); it's listed explicitly
+# rather than relied on through feature unification with matrix-sdk, so
+# that a future change to matrix-sdk's features can't silently break
+# this crate's build.
+tokio = { version = "1", default-features = false, features = [
+    "macros",
+    "sync",
+] }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# `time` is for `tokio::time::timeout` in `room.rs`'s
+# `subscribe_rooms_refreshes_name_without_a_list_change` — without a
+# bound, a regression in that code path would hang the test run instead
+# of failing it.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 # `matrix-sdk`'s own `testing` feature, enabled only for dev-dependency
 # builds via Cargo's normal/dev feature unification — gates
 # `matrix_sdk::test_utils::mocks::MatrixMockServer`, an in-process mock

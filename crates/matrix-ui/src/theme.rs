@@ -64,11 +64,9 @@ live_design! {
     // because the pane-width budget in `home_screen.rs`'s `pane_layout`
     // has to count them.
     pub PANE_SEPARATOR_WIDTH = 1.0
-    // Narrowest widths the panes are allowed to reach before the
-    // eviction rules in `home_screen.rs` take over: the timeline stops
-    // shrinking at `TIMELINE_MIN_WIDTH`, and the lobby at
-    // `LOBBY_MIN_WIDTH`. Both are minimums, not defaults.
-    pub TIMELINE_MIN_WIDTH = 420.0
+    pub SPLITTER_GRAB = 8.0
+    pub SLIDER_KNOB = 12.0
+    // Narrowest room list; see `pane_layout` in `home_screen.rs`.
     pub LOBBY_MIN_WIDTH = 220.0
 
     // `design/style.css`'s `.overlay`: `rgba(0,0,0,0.6)` behind a
@@ -102,8 +100,23 @@ live_design! {
 pub const RAIL_WIDTH: f64 = 66.0;
 pub const LOBBY_WIDTH: f64 = 290.0;
 pub const MEMBERS_WIDTH: f64 = 266.0;
-pub const TIMELINE_MIN_WIDTH: f64 = 420.0;
+pub const TIMELINE_MIN_WIDTH: f64 = 360.0;
 pub const LOBBY_MIN_WIDTH: f64 = 220.0;
+/// Dragged narrower than this, the room list shuts.
+pub const LOBBY_SHUT_WIDTH: f64 = 110.0;
+/// Widest the room list can be dragged.
+pub const LOBBY_MAX_WIDTH: f64 = 520.0;
+/// Narrowest the People column can be dragged.
+pub const MEMBERS_MIN_WIDTH: f64 = 200.0;
+/// Widest the People column can be dragged.
+pub const MEMBERS_MAX_WIDTH: f64 = 480.0;
+/// Width of a splitter's invisible grab zone.
+pub const SPLITTER_GRAB: f64 = 8.0;
+/// Width of the scale slider's knob.
+pub const SLIDER_KNOB: f64 = 12.0;
+/// `RAIL_FIXED_HEIGHT` with the not-yet-built controls left out, for short
+/// windows: home, direct, account, one separator pair and their gaps.
+pub const RAIL_COMPACT_HEIGHT: f64 = 212.0;
 /// Mirror of the `PANE_SEPARATOR_WIDTH` DSL token above; the pane-width
 /// budget in `home_screen.rs` counts one per pane boundary.
 pub const PANE_SEPARATOR_WIDTH: f64 = 1.0;
@@ -170,6 +183,8 @@ pub const COLOR_ON_CONTAINER_DIM: u32 = 0x9CAE_B7FF;
 pub const COLOR_BG_CONTAINER: u32 = 0x1015_18FF;
 /// See [`COLOR_BG_CONTAINER`].
 pub const COLOR_BG_CONTAINER_HOVER: u32 = 0x1B24_29FF;
+/// See [`COLOR_BG_CONTAINER`].
+pub const COLOR_BG_CONTAINER_ACTIVE: u32 = 0x2433_38FF;
 /// See [`COLOR_BG_CONTAINER`].
 pub const COLOR_PRIMARY_MAIN: u32 = 0x5DE4_C7FF;
 /// See [`COLOR_BG_CONTAINER`]. Alpha zero: the marker keeps its place

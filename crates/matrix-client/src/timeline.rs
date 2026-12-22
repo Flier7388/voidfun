@@ -36,6 +36,10 @@ pub struct TimelineMessage {
     /// The message's plain-text body, or a placeholder like "🔒 Unable
     /// to decrypt message (…)" if it couldn't be decrypted.
     pub body: String,
+    /// Set for a message that couldn't be decrypted: a stable key naming
+    /// why (`utd.message` when there is no reason), for a UI that writes
+    /// the placeholder in its own language instead of showing `body`.
+    pub undecryptable: Option<&'static str>,
     /// When the event was sent, in milliseconds since the Unix epoch
     /// (the event's `origin_server_ts`) — flattened to a plain integer
     /// since Dart has no use for `ruma`'s `MilliSecondsSinceUnixEpoch`.
@@ -47,21 +51,30 @@ pub struct TimelineMessage {
 /// `event_preview.rs` renders from the same `UtdCause` — not every
 /// variant's full explanation, just enough to tell "this will probably
 /// never decrypt" apart from "this is likely transient".
-fn utd_reason(cause: &UtdCause) -> &'static str {
+fn utd_reason(cause: &UtdCause) -> (&'static str, &'static str) {
     match cause {
-        UtdCause::SentBeforeWeJoined => "sent before you joined this room",
-        UtdCause::VerificationViolation => "sent by a since-unverified user",
-        UtdCause::UnsignedDevice => "sending device wasn't signed by its owner",
-        UtdCause::UnknownDevice => "sending device's signature wasn't found",
+        UtdCause::SentBeforeWeJoined => ("utd.before_join", "sent before you joined this room"),
+        UtdCause::VerificationViolation => {
+            ("utd.unverified_sender", "sent by a since-unverified user")
+        }
+        UtdCause::UnsignedDevice => (
+            "utd.unsigned_device",
+            "sending device wasn't signed by its owner",
+        ),
+        UtdCause::UnknownDevice => (
+            "utd.unknown_device",
+            "sending device's signature wasn't found",
+        ),
         UtdCause::HistoricalMessageAndBackupIsDisabled
         | UtdCause::HistoricalMessageAndDeviceIsUnverified => {
-            "history isn't available on this device"
+            ("utd.history", "history isn't available on this device")
         }
-        UtdCause::WithheldForUnverifiedOrInsecureDevice => {
-            "withheld: this device doesn't meet the sender's security requirements"
-        }
-        UtdCause::WithheldBySender => "withheld by the sender",
-        _ => "no key available",
+        UtdCause::WithheldForUnverifiedOrInsecureDevice => (
+            "utd.withheld_policy",
+            "withheld: this device doesn't meet the sender's security requirements",
+        ),
+        UtdCause::WithheldBySender => ("utd.withheld_sender", "withheld by the sender"),
+        _ => ("utd.unknown", "no key available"),
     }
 }
 
@@ -157,12 +170,19 @@ fn as_timeline_message(item: &matrix_sdk_ui::timeline::TimelineItem) -> Option<T
     let TimelineItemContent::MsgLike(msg_like) = event.content() else {
         return None;
     };
-    let body = match &msg_like.kind {
-        MsgLikeKind::Message(message) => message.body().to_owned(),
+    let (body, undecryptable) = match &msg_like.kind {
+        MsgLikeKind::Message(message) => (message.body().to_owned(), None),
         MsgLikeKind::UnableToDecrypt(EncryptedMessage::MegolmV1AesSha2 { cause, .. }) => {
-            format!("🔒 Unable to decrypt message ({})", utd_reason(cause))
+            let (key, reason) = utd_reason(cause);
+            (
+                format!("🔒 Unable to decrypt message ({reason})"),
+                Some(key),
+            )
         }
-        MsgLikeKind::UnableToDecrypt(_) => "🔒 Unable to decrypt message".to_owned(),
+        MsgLikeKind::UnableToDecrypt(_) => (
+            "🔒 Unable to decrypt message".to_owned(),
+            Some("utd.message"),
+        ),
         _ => return None,
     };
     let sender_display_name = match event.sender_profile() {
@@ -179,6 +199,7 @@ fn as_timeline_message(item: &matrix_sdk_ui::timeline::TimelineItem) -> Option<T
         sender: event.sender().to_string(),
         sender_display_name,
         body,
+        undecryptable,
         timestamp_ms: event.timestamp().0.into(),
     })
 }

@@ -50,6 +50,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::i18n::{tr, trf};
+
+use matrix_client::ClientError;
 pub use matrix_client::{
     BackPaginationStatus, MatrixClient, RoomMemberSummary, RoomSummary, RoomTimeline, Session,
     SpaceSummary, TimelineMessage,
@@ -67,7 +70,7 @@ pub use matrix_client::{
 /// case (2026-12-12 audit, finding 7). A temporary directory is a poor
 /// home for a session, so the fallback says so loudly; it is still
 /// better than an app that cannot start.
-fn app_data_dir() -> std::io::Result<std::path::PathBuf> {
+pub fn app_data_dir() -> std::io::Result<std::path::PathBuf> {
     match directories::ProjectDirs::from("", "", "matrix-client") {
         Some(dirs) => Ok(dirs.data_dir().to_owned()),
         None => {
@@ -128,7 +131,7 @@ fn private_temp_dir(parent: &Path) -> std::io::Result<std::path::PathBuf> {
 /// when it already looks right, because only the owner may do that: it
 /// fails on a directory that belongs to somebody else. It is then read
 /// back, since some filesystems accept the call and ignore it.
-fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -159,8 +162,9 @@ fn private_data_dir() -> std::io::Result<std::path::PathBuf> {
 
 fn storage_failure(error: &std::io::Error) -> LoginAction {
     tracing::error!(%error, "could not prepare private local storage");
-    LoginAction::Failure(format!(
-        "Could not prepare private local storage, so logging in is not safe. ({error})"
+    LoginAction::Failure(trf(
+        "error.storage_unsafe",
+        &[("error", &error.to_string())],
     ))
 }
 
@@ -266,11 +270,7 @@ async fn finish_interrupted_logout(dir: &Path) -> std::io::Result<()> {
 fn logout_warning(revoked: bool, cleared: &std::io::Result<()>) -> Option<String> {
     let mut parts = Vec::new();
     if !revoked {
-        parts.push(
-            "The homeserver did not confirm the logout, so this session may still be active \
-             there. Remove this device from another Matrix client."
-                .to_owned(),
-        );
+        parts.push(tr("error.logout_unconfirmed"));
     }
     if let Err(error) = cleared {
         parts.push(leftover_warning(error));
@@ -279,10 +279,29 @@ fn logout_warning(revoked: bool, cleared: &std::io::Result<()>) -> Option<String
 }
 
 fn leftover_warning(error: &std::io::Error) -> String {
-    format!(
-        "Some saved session data could not be deleted and is still on this device. \
-         Delete it by hand. ({error})"
-    )
+    trf("error.leftover", &[("error", &error.to_string())])
+}
+
+/// What to tell the user about a failed client call. The library's own
+/// text is kept in brackets: it is what a bug report needs, and it is not
+/// translatable.
+fn client_error_text(error: &ClientError) -> String {
+    let key = match error {
+        ClientError::InsecureHomeserver(host) => {
+            return trf("error.insecure", &[("host", host)]);
+        }
+        ClientError::Sdk(_) if error.is_forbidden() => "error.forbidden",
+        ClientError::Sdk(_) if error.is_auth_rejection() => "error.session_expired",
+        ClientError::Sdk(_) => "error.server",
+        ClientError::ClientBuild(_) => "error.client_build",
+        ClientError::Store(_) => "error.store",
+        ClientError::InvalidRoomId { .. } => "error.invalid_room",
+        ClientError::RoomNotFound(_) => "error.room_not_found",
+        ClientError::SyncService(_) => "error.sync",
+        ClientError::Timeline(_) => "error.timeline",
+        ClientError::UnsupportedSession => "error.unsupported_session",
+    };
+    trf(key, &[("error", &error.to_string())])
 }
 
 /// Ends the current session here and on the homeserver. Returns what went
@@ -1010,7 +1029,7 @@ async fn open_room(client: &MatrixClient, room_id: String, generation: u64) {
             Cx::post_action(RoomOpenAction::Failed {
                 generation,
                 room_id,
-                error: e.to_string(),
+                error: client_error_text(&e),
             });
             return;
         }
@@ -1165,8 +1184,9 @@ async fn restore_saved_session() {
     match saved {
         Err(error) => {
             tracing::error!(%error, "could not prepare private local storage");
-            Cx::post_action(RestoreFailed(format!(
-                "Could not prepare private local storage. ({error})"
+            Cx::post_action(RestoreFailed(trf(
+                "error.storage",
+                &[("error", &error.to_string())],
             )));
         }
         Ok(Some((dir, session))) => {
@@ -1176,7 +1196,7 @@ async fn restore_saved_session() {
             let restore = MatrixClient::restore(&store, session);
             let Ok(restored) = tokio::time::timeout(RESTORE_TIMEOUT, restore).await else {
                 tracing::warn!("restoring the saved session timed out, keeping it");
-                Cx::post_action(restore_failure(&"the homeserver did not answer in time"));
+                Cx::post_action(restore_failure(&tr("error.restore_timeout")));
                 return;
             };
             match restored {
@@ -1242,10 +1262,7 @@ async fn report_restore_error(auth_rejected: bool, error: &(dyn std::fmt::Displa
 }
 
 fn restore_failure(error: &dyn std::fmt::Display) -> RestoreFailed {
-    RestoreFailed(format!(
-        "Could not reach the homeserver to restore the saved session. \
-         The saved session was kept. ({error})"
-    ))
+    RestoreFailed(trf("error.restore", &[("error", &error.to_string())]))
 }
 
 async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
@@ -1290,8 +1307,9 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     if let Err(error) = recover_previous_session(&data_dir).await {
                         tracing::error!(%error, "could not bring the saved session back");
                     }
-                    Cx::post_action(LoginAction::Failure(format!(
-                        "Could not prepare local storage for a new login. ({error})"
+                    Cx::post_action(LoginAction::Failure(trf(
+                        "error.storage_login",
+                        &[("error", &error.to_string())],
                     )));
                     continue;
                 }
@@ -1313,7 +1331,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                         }
                         Cx::post_action(match session {
                             Some(s) => LoginAction::Success(s),
-                            None => LoginAction::Failure("logged in but no session?".into()),
+                            None => LoginAction::Failure(tr("error.no_session")),
                         });
                     }
                     Err(e) => {
@@ -1328,7 +1346,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                         if let Err(error) = cleanup {
                             tracing::error!(%error, "could not clean up after a failed login");
                         }
-                        Cx::post_action(LoginAction::Failure(e.to_string()));
+                        Cx::post_action(LoginAction::Failure(client_error_text(&e)));
                     }
                 }
             }
@@ -1359,7 +1377,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     }
                     Err(e) => {
                         // Same rule as the startup restore above.
-                        let mut message = e.to_string();
+                        let mut message = client_error_text(&e);
                         if e.is_auth_rejection()
                             && let Err(error) = clear_session().await
                         {
@@ -1532,7 +1550,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 let result = client
                     .space_rooms(&space_id)
                     .await
-                    .map_err(|e| e.to_string());
+                    .map_err(|e| client_error_text(&e));
                 Cx::post_action(SpaceRoomsAction {
                     epoch: current_session_epoch(),
                     space_id,
@@ -1548,7 +1566,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     Ok(members) => Cx::post_action(RoomMembersAction::Fetched { room_id, members }),
                     Err(e) => Cx::post_action(RoomMembersAction::Failed {
                         room_id,
-                        error: e.to_string(),
+                        error: client_error_text(&e),
                     }),
                 }
             }
@@ -1591,7 +1609,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     tracing::warn!(%room_id, send_id, "send dropped: that room is not open");
                     Cx::post_action(SendTextAction::Failed {
                         room_id,
-                        error: "That room is not open, so the message was not sent.".into(),
+                        error: tr("error.room_not_open"),
                         send_id,
                     });
                     continue;
@@ -1604,7 +1622,7 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     }),
                     Err(e) => Cx::post_action(SendTextAction::Failed {
                         room_id,
-                        error: e.to_string(),
+                        error: client_error_text(&e),
                         send_id,
                     }),
                 }

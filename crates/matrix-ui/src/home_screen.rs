@@ -73,6 +73,9 @@
 
 use makepad_widgets::*;
 
+use crate::i18n::{self, tr, trf, trn};
+use crate::settings::{self, UiSettings};
+
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 
 use crate::matrix_worker::{
@@ -81,13 +84,14 @@ use crate::matrix_worker::{
     TimelineSnapshot,
 };
 use crate::theme::{
-    LOBBY_MIN_WIDTH, LOBBY_WIDTH, MEMBERS_WIDTH, PANE_SEPARATOR_WIDTH, RAIL_WIDTH,
-    TIMELINE_MIN_WIDTH, WHEEL_STEP,
+    LOBBY_MAX_WIDTH, LOBBY_MIN_WIDTH, LOBBY_SHUT_WIDTH, MEMBERS_MAX_WIDTH, MEMBERS_MIN_WIDTH,
+    PANE_SEPARATOR_WIDTH, RAIL_WIDTH, SLIDER_KNOB, SPLITTER_GRAB, TIMELINE_MIN_WIDTH, WHEEL_STEP,
 };
 
 live_design! {
     use link::widgets::*;
     use link::theme::*;
+    use link::shaders::*;
     // This project's own tokens (`crates/matrix-ui/src/theme.rs`),
     // ported from `design/style.css`. Imported *after* makepad's
     // `link::theme::*` so a name collision would resolve in our favour.
@@ -150,7 +154,7 @@ live_design! {
                 border_radius: 4.5
                 color: (COLOR_SECONDARY_CONTAINER)
             }
-            hash = <Icon> {
+            hash = <MxIcon> {
                 width: Fit, height: Fit
                 icon_walk: { width: 15.0, height: Fit }
                 draw_icon: {
@@ -258,6 +262,7 @@ live_design! {
                 align: {y: 1.0}
 
                 sender = <Label> {
+                    padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                     width: Fill
                     draw_text: { text_style: <THEME_FONT_BOLD> { font_size: 10.5, line_spacing: 1.0 } }
                 }
@@ -270,6 +275,7 @@ live_design! {
                 }
             }
             body = <Label> {
+                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                 width: Fill
                 draw_text: {
                     color: (COLOR_ON_CONTAINER)
@@ -299,6 +305,7 @@ live_design! {
             flow: Down
 
             body = <Label> {
+                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                 width: Fill
                 draw_text: {
                     color: (COLOR_ON_CONTAINER)
@@ -383,6 +390,7 @@ live_design! {
                     align: {y: 1.0}
 
                     sender = <Label> {
+                        padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                         width: Fill
                         draw_text: { text_style: <THEME_FONT_BOLD> { font_size: 10.5, line_spacing: 1.0 } }
                     }
@@ -395,6 +403,7 @@ live_design! {
                     }
                 }
                 body = <Label> {
+                    padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                     width: Fill
                     draw_text: {
                         color: (COLOR_ON_CONTAINER)
@@ -543,7 +552,7 @@ live_design! {
                 border_color: (COLOR_BG_CONTAINER_LINE)
             }
 
-            icon = <Icon> {
+            icon = <MxIcon> {
                 icon_walk: { width: 19.0, height: Fit }
                 draw_icon: {
                     // `.rail-avatar` is `--on-container-dim`; the
@@ -741,7 +750,7 @@ live_design! {
                 // the mockup's `.rail__scroll` does with `flex: 1`.
                 rail_spacer = <View> { width: Fill, height: Fill }
 
-                <RailGroupSep> {}
+                footer_sep = <RailGroupSep> {}
 
                 // The bottom group: feedback, global search and the inbox —
                 // none of which have a surface yet — and then the signed-in
@@ -885,7 +894,7 @@ live_design! {
 
                     category_chevron_down = <View> {
                         width: Fit, height: Fit
-                        <Icon> {
+                        <MxIcon> {
                             icon_walk: { width: 13.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/chevron-down.svg")
@@ -896,7 +905,7 @@ live_design! {
                     category_chevron_right = <View> {
                         visible: false
                         width: Fit, height: Fit
-                        <Icon> {
+                        <MxIcon> {
                             icon_walk: { width: 13.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/chevron-right.svg")
@@ -1044,7 +1053,7 @@ live_design! {
                             }
                             // The mockup sizes this icon at 17px
                             // (`.room__avatar .icon`), not the generic 19.
-                            room_avatar_hash_icon = <Icon> {
+                            room_avatar_hash_icon = <MxIcon> {
                                 icon_walk: { width: 17.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/hash.svg")
@@ -1078,6 +1087,7 @@ live_design! {
                         flow: Down, spacing: 2.0
 
                         room_title = <Label> {
+                            padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                             width: Fill
                             flow: Right
                             text: "Select a room"
@@ -1106,6 +1116,7 @@ live_design! {
                             visible: false
                             width: Fill, height: Fit
                             room_topic = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 flow: Right
                                 draw_text: {
@@ -1138,7 +1149,7 @@ live_design! {
                             // nothing visually and only lets the Soon tip fire.
                             cursor: Default
                             align: {x: 0.5, y: 0.5}
-                            search_icon = <Icon> {
+                            search_icon = <MxIcon> {
                                 icon_walk: { width: 19.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/search.svg")
@@ -1153,7 +1164,7 @@ live_design! {
                             // nothing visually and only lets the Soon tip fire.
                             cursor: Default
                             align: {x: 0.5, y: 0.5}
-                            pin_icon = <Icon> {
+                            pin_icon = <MxIcon> {
                                 icon_walk: { width: 19.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/pin.svg")
@@ -1168,7 +1179,7 @@ live_design! {
                             // nothing visually and only lets the Soon tip fire.
                             cursor: Default
                             align: {x: 0.5, y: 0.5}
-                            call_icon = <Icon> {
+                            call_icon = <MxIcon> {
                                 icon_walk: { width: 19.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/phone.svg")
@@ -1195,7 +1206,7 @@ live_design! {
                                 border_radius: 2.0
                                 color: (COLOR_SURFACE_CONTAINER)
                             }
-                            members_icon = <Icon> {
+                            members_icon = <MxIcon> {
                                 icon_walk: { width: 19.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/user.svg")
@@ -1210,7 +1221,7 @@ live_design! {
                             // nothing visually and only lets the Soon tip fire.
                             cursor: Default
                             align: {x: 0.5, y: 0.5}
-                            menu_icon = <Icon> {
+                            menu_icon = <MxIcon> {
                                 icon_walk: { width: 19.0, height: Fit }
                                 draw_icon: {
                                     svg_file: dep("crate://self/resources/icons/dots.svg")
@@ -1237,10 +1248,11 @@ live_design! {
                     // jump: a pull-down that springs back is a position
                     // the user did not ask for.
                     max_pull_down: 0.0
-                    // Stick to the newest message as the timeline grows,
-                    // which is what a chat log should do and what the
-                    // fixed-slot version could not do at all.
-                    auto_tail: true
+                    // Following the newest message is decided in
+                    // `set_messages`. `auto_tail` would re-arm itself on
+                    // every `apply_over` of the list and yank a reader
+                    // back down.
+                    auto_tail: false
 
                     message_row = <MessageRow> {}
                     message_row_continuation = <MessageRowContinuation> {}
@@ -1270,7 +1282,7 @@ live_design! {
                         // nothing visually and only lets the Soon tip fire.
                         cursor: Default
                         align: {x: 0.5, y: 0.5}
-                        attach_icon = <Icon> {
+                        attach_icon = <MxIcon> {
                             icon_walk: { width: 19.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/paperclip.svg")
@@ -1300,7 +1312,7 @@ live_design! {
                             border_radius: 2.0
                             color: (COLOR_SURFACE_CONTAINER)
                         }
-                        emoji_icon = <Icon> {
+                        emoji_icon = <MxIcon> {
                             icon_walk: { width: 19.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/smile.svg")
@@ -1317,7 +1329,7 @@ live_design! {
                             border_radius: 2.0
                             color: (COLOR_SURFACE_CONTAINER)
                         }
-                        send_icon = <Icon> {
+                        send_icon = <MxIcon> {
                             icon_walk: { width: 19.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/send.svg")
@@ -1328,33 +1340,20 @@ live_design! {
                 }
             }
 
-            // Pane 4: the member drawer. Starts hidden and is shown only
-            // once a room is open -- with no room there is nothing to list,
-            // and the drawer must not read as an empty frame around a
-            // hypothetical list. `open_room`/`reset` and the fetch actions
-            // drive `sync_members_drawer`.
-            //
-            // Its position is set from Rust every draw pass: pinned to the
-            // right edge, so it can dock as a fourth pane when the window
-            // is wide and float over the timeline when it is not. `abs_pos`
-            // keeps it out of the row's flow either way -- see
-            // `apply_pane_layout`.
-            //
-            // `members_sep` is its border (the mockup's `.members` carries
-            // `border-left`) and hides with it — a visible separator with
-            // no pane behind it would draw a line down nothing. Floating,
-            // it is the line between the drawer and the timeline beneath.
+            // Pane 4: the People column, an ordinary column of this row,
+            // so opening it narrows the timeline instead of covering it.
+            // Only the header's People button and its own close button
+            // open or shut it. `members_sep` is its left border and hides
+            // with it.
             members_sep = <View> {
                 visible: false
                 width: (PANE_SEPARATOR_WIDTH), height: Fill
-                abs_pos: vec2(0.0, 0.0)
                 show_bg: true
                 draw_bg: { color: (COLOR_BG_CONTAINER_LINE) }
             }
             members_drawer = <View> {
                 visible: false
                 width: (MEMBERS_WIDTH), height: Fill
-                abs_pos: vec2(0.0, 0.0)
                 flow: Down
                 show_bg: true
                 // `.members` is `--bg-container`, like the rail and lobby.
@@ -1377,16 +1376,11 @@ live_design! {
                         }
                     }
 
-                    // Floating, the drawer covers the room header's members
-                    // button, so the drawer itself must carry the way out.
-                    // Docked, that button is clear and `sync_members_drawer`
-                    // keeps this hidden.
                     members_close_btn = <View> {
-                        visible: false
                         width: 24.0, height: 24.0
                         align: {x: 0.5, y: 0.5}
                         cursor: Hand
-                        members_close_icon = <Icon> {
+                        members_close_icon = <MxIcon> {
                             icon_walk: { width: 16.0, height: Fit }
                             draw_icon: {
                                 svg_file: dep("crate://self/resources/icons/x.svg")
@@ -1453,6 +1447,21 @@ live_design! {
             }
         }
 
+        // Invisible grab zones over the two resizable borders, placed by
+        // `apply_pane_layout`. `handle_event` serves them before the
+        // panes, so a press here never reaches what is underneath.
+        lobby_splitter = <View> {
+            width: (SPLITTER_GRAB), height: Fill
+            show_bg: true
+            draw_bg: { color: (COLOR_TRANSPARENT) }
+        }
+        members_splitter = <View> {
+            visible: false
+            width: (SPLITTER_GRAB), height: Fill
+            show_bg: true
+            draw_bg: { color: (COLOR_TRANSPARENT) }
+        }
+
         // The mockup's settings dialog (`#settingsOverlay`): a scrim
         // over the whole window with a panel centred in it, rather
         // than the pane swap this started as.
@@ -1482,7 +1491,7 @@ live_design! {
                 flow: Overlay
 
                 settings_dialog = <RoundedView> {
-                    width: 560.0, height: 330.0
+                    width: 560.0, height: 380.0
                     flow: Right
                     cursor: Default
                     draw_bg: {
@@ -1505,13 +1514,13 @@ live_design! {
                             draw_bg: { color: (COLOR_BG_CONTAINER_ACTIVE) }
                             nav_label = { draw_text: { color: (COLOR_ON_CONTAINER) } }
                         }
-                        // The other three sections are drawn and inert,
-                        // the same marking the rail and room header
-                        // use. Each raises the Soon tip on hover.
                         nav_appearance = <SettingsNavItem> {
-                            cursor: Default
                             nav_label = { text: "Appearance" }
                         }
+                        nav_language = <SettingsNavItem> {
+                            nav_label = { text: "Language / Язык" }
+                        }
+                        // Not built yet: inert, with the Soon tip.
                         nav_notifications = <SettingsNavItem> {
                             cursor: Default
                             nav_label = { text: "Notifications" }
@@ -1563,7 +1572,7 @@ live_design! {
                                     border_radius: 2.0
                                     color: (COLOR_SURFACE_CONTAINER)
                                 }
-                                settings_close_icon = <Icon> {
+                                settings_close_icon = <MxIcon> {
                                     icon_walk: { width: 19.0, height: Fit }
                                     draw_icon: {
                                         svg_file: dep("crate://self/resources/icons/x.svg")
@@ -1573,40 +1582,114 @@ live_design! {
                             }
                         }
 
-                        // Same construction as `MemberRow`'s avatar,
-                        // scaled up: `RoundedView` because `View`'s
-                        // `DrawColor` has no radius, and the fill comes
-                        // from `avatar_color` in Rust (the DSL cannot
-                        // hash a user ID).
-                        settings_avatar = <RoundedView> {
-                            width: 56.0, height: 56.0
-                            align: {x: 0.5, y: 0.5}
-                            margin: {top: 8.0}
-                            draw_bg: {
-                                border_radius: 14.0
-                                color: (COLOR_SURFACE_CONTAINER_ACTIVE)
-                            }
+                        account_page = <View> {
+                            width: Fill, height: Fill
+                            flow: Down, spacing: 10.0
 
-                            initial = <Label> {
+                            // Same construction as `MemberRow`'s avatar,
+                            // scaled up: `RoundedView` because `View`'s
+                            // `DrawColor` has no radius, and the fill comes
+                            // from `avatar_color` in Rust (the DSL cannot
+                            // hash a user ID).
+                            settings_avatar = <RoundedView> {
+                                width: 56.0, height: 56.0
+                                align: {x: 0.5, y: 0.5}
+                                margin: {top: 8.0}
+                                draw_bg: {
+                                    border_radius: 14.0
+                                    color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+                                }
+
+                                initial = <Label> {
+                                    draw_text: {
+                                        color: (COLOR_BG_CONTAINER)
+                                        text_style: { font_size: 18.0 }
+                                    }
+                                }
+                            }
+                            settings_name = <Label> {
+                                width: Fill
                                 draw_text: {
-                                    color: (COLOR_BG_CONTAINER)
-                                    text_style: { font_size: 18.0 }
+                                    color: (COLOR_ON_CONTAINER)
+                                    text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
+                                }
+                            }
+                            settings_user_id = <Label> {
+                                width: Fill
+                                draw_text: {
+                                    color: (COLOR_ON_CONTAINER_DIM)
+                                    text_style: { font_size: 10.0 }
                                 }
                             }
                         }
-                        settings_name = <Label> {
-                            width: Fill
-                            draw_text: {
-                                color: (COLOR_ON_CONTAINER)
-                                text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
+
+                        appearance_page = <View> {
+                            visible: false
+                            width: Fill, height: Fill
+                            flow: Down, spacing: 12.0
+                            padding: {top: 8.0, right: 8.0}
+
+                            scale_title = <Label> {
+                                width: Fill
+                                text: "Interface scale"
+                                draw_text: {
+                                    color: (COLOR_ON_CONTAINER)
+                                    text_style: { font_size: 11.0 }
+                                }
                             }
+                            scale_value = <Label> {
+                                text: "x1.00"
+                                draw_text: {
+                                    color: (COLOR_PRIMARY_MAIN)
+                                    text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
+                                }
+                            }
+                            // One quad that draws track, fill and knob
+                            // from its own width, so it stays right when
+                            // the dialog narrows. Sizing child views in
+                            // pixels from Rust left the knob off the end
+                            // in a small window.
+                            scale_slider = <View> {
+                                width: Fill, height: 28.0
+                                cursor: Hand
+                                show_bg: true
+                                draw_bg: {
+                                    instance fraction: 0.5
+                                    uniform knob_width: (SLIDER_KNOB)
+                                    uniform fill_color: (COLOR_PRIMARY_MAIN)
+                                    uniform rest_color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+                                    uniform knob_color: (COLOR_ON_CONTAINER)
+                                    fn pixel(self) -> vec4 {
+                                        let sdf = Sdf2d::viewport(self.pos * self.rect_size);
+                                        let x = (self.rect_size.x - self.knob_width) * self.fraction;
+                                        let y = self.rect_size.y * 0.5;
+                                        sdf.rect(0.0, y - 3.0, x, 6.0);
+                                        sdf.fill(self.fill_color);
+                                        sdf.rect(x, y - 3.0, self.rect_size.x - x, 6.0);
+                                        sdf.fill(self.rest_color);
+                                        sdf.box(x, y - 11.0, self.knob_width, 22.0, 2.0);
+                                        sdf.fill(self.knob_color);
+                                        return sdf.result;
+                                    }
+                                }
+                            }
+                            scale_reset = <MxButton> { text: "Reset to x1.00" }
                         }
-                        settings_user_id = <Label> {
-                            width: Fill
-                            draw_text: {
-                                color: (COLOR_ON_CONTAINER_DIM)
-                                text_style: { font_size: 10.0 }
-                            }
+
+                        // Fixed slots: "System" and then one per file in
+                        // `i18n/`, named by `apply_language`. A scrolling
+                        // list does not draw inside a `Modal`.
+                        language_page = <View> {
+                            visible: false
+                            width: Fill, height: Fill
+                            flow: Down, spacing: 2.0
+
+                            lang_0 = <SettingsNavItem> {}
+                            lang_1 = <SettingsNavItem> {}
+                            lang_2 = <SettingsNavItem> {}
+                            lang_3 = <SettingsNavItem> { visible: false }
+                            lang_4 = <SettingsNavItem> { visible: false }
+                            lang_5 = <SettingsNavItem> { visible: false }
                         }
                     }
                 }
@@ -1654,8 +1737,37 @@ enum LobbyTab {
     Home,
     Direct,
     Space,
-    Settings,
 }
+
+/// Which section of the settings dialog is showing.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum SettingsPage {
+    #[default]
+    Account,
+    Appearance,
+    Language,
+}
+
+/// Posted when the user picks another interface language, so the
+/// screens `HomeScreen` does not own can be retranslated too.
+#[derive(Debug)]
+pub struct LanguageChanged;
+
+/// A splitter being dragged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Splitter {
+    Lobby,
+    Members,
+}
+
+const LANGUAGE_SLOTS: [LiveId; 6] = [
+    live_id!(lang_0),
+    live_id!(lang_1),
+    live_id!(lang_2),
+    live_id!(lang_3),
+    live_id!(lang_4),
+    live_id!(lang_5),
+];
 
 /// One item of the members drawer's `PortalList`. Built when a
 /// `RoomMembersAction::Fetched` snapshot arrives, so the two-bucket
@@ -1666,7 +1778,7 @@ enum LobbyTab {
 /// summary they were built from, because the drawer needs its
 /// `user_id` for the avatar colour.
 enum MemberEntry {
-    Header { title: &'static str, count: usize },
+    Header { admins: bool, count: usize },
     Member(RoomMemberSummary),
 }
 
@@ -1801,25 +1913,48 @@ pub struct HomeScreen {
     #[rust]
     members_error: Option<String>,
 
-    /// Whether the member drawer is docked as a fourth pane, rather
-    /// than floating over the timeline. Dockable only when the window
-    /// is wide enough to keep the timeline at `TIMELINE_MIN_WIDTH`
-    /// with the drawer taking `MEMBERS_WIDTH` out of the row.
-    /// Recomputed from the live pass size in `draw_walk`; it decides
-    /// *how* the drawer is drawn, never whether (see
-    /// `members_drawer_shown`).
-    #[rust]
-    members_docked: bool,
+    /// Pane widths, scale and language, as last saved. `HomeScreen` is
+    /// the only writer.
+    #[rust(settings::get())]
+    prefs: UiSettings,
 
-    /// The user's own show/hide preference for the member drawer,
-    /// toggled by the header's members button and by the floating
-    /// drawer's close button. Independent of `members_docked`: below
-    /// the threshold the drawer floats instead of disappearing, so the
-    /// toggle is honoured at every width. Only `reset` clears it, so
-    /// one account's hiding does not leak into the next login's first
-    /// room.
-    #[rust(true)]
-    members_user_wanted: bool,
+    /// The widths in force, recomputed on every draw pass.
+    #[rust]
+    layout: PaneLayout,
+
+    /// The splitter under the pointer's captured drag, if any.
+    #[rust]
+    dragging: Option<Splitter>,
+
+    #[rust]
+    settings_open: bool,
+
+    #[rust]
+    settings_page: SettingsPage,
+
+    /// The scale under the slider while it is being dragged. Applied only
+    /// on release: rescaling mid-drag would move the slider out from
+    /// under the pointer.
+    #[rust]
+    dragged_scale: Option<f64>,
+
+    /// The dialog size last applied, so it is written only on change.
+    #[rust]
+    applied_dialog: DVec2,
+
+    /// Whether the rail has dropped its not-yet-built controls to fit a
+    /// short window.
+    #[rust]
+    rail_compact: bool,
+
+    /// Set on submit and cleared when the message shows up, so the
+    /// timeline jumps to it wherever the reader is.
+    #[rust]
+    awaiting_own_message: bool,
+
+    /// The open room's name, kept to retranslate the composer hint.
+    #[rust]
+    open_room_name: String,
 
     /// Whether the currently open room is a DM, decided at open time
     /// from the lobby tab (`Direct` rows are exactly the
@@ -1829,34 +1964,6 @@ pub struct HomeScreen {
     /// rooms.
     #[rust]
     open_room_is_dm: bool,
-
-    /// The lobby width last applied from `apply_pane_layout`, so the
-    /// width is only re-applied when the eviction rules actually change
-    /// it rather than on every draw pass. `0.0` before the first draw,
-    /// which simply forces that first application.
-    #[rust]
-    applied_lobby_width: f64,
-
-    /// The timeline width last applied from `apply_pane_layout`. The
-    /// room view is `Fill` in the DSL, but the drawer is absolutely
-    /// positioned, so the timeline has to be given the width its docked
-    /// layout would leave it instead of filling out to the drawer.
-    /// `0.0` before the first draw, which forces that first application.
-    #[rust]
-    applied_timeline_width: f64,
-
-    /// The drawer's right-edge x last applied, so `abs_pos` is only
-    /// written when the window width moves it. `-1.0` before the first
-    /// draw, which forces the first application (both panes start at
-    /// the `0,0` placeholder in the DSL).
-    #[rust(-1.0)]
-    applied_members_x: f64,
-
-    /// Which lobby view was showing when the settings dialog was
-    /// opened, so closing it returns there. The dialog is modal, so
-    /// there is only ever one view to come back to.
-    #[rust]
-    tab_before_settings: LobbyTab,
 
     /// The window's width as of the last draw pass. `handle_actions`
     /// has only a `Cx`, which cannot be asked for the pass size, so
@@ -2033,6 +2140,9 @@ impl Widget for HomeScreen {
         // A wheel notch has to be caught on both sides of the delegate
         // call: `PortalList` reads the event itself, from inside the
         // tree, and nothing can stop it. See `steady_wheel_before`.
+        // Before the tree: a splitter's grab zone overlaps the panes on
+        // both sides and has to claim the pointer first.
+        self.handle_splitters(cx, event);
         let wheel = self.steady_wheel_before(cx, event);
         self.view.handle_event(cx, event, scope);
         if let Some(wheel) = wheel {
@@ -2061,6 +2171,7 @@ impl Widget for HomeScreen {
         let window_size = cx.current_pass_size();
         self.window_width = window_size.x;
         self.apply_pane_layout(cx, window_size.x);
+        self.size_settings_dialog(cx, window_size);
         // Same budget, vertically: how much rail is left for the space
         // list once its fixed furniture is accounted for.
         self.sync_rail_spaces_height(cx, window_size.y);
@@ -2149,73 +2260,91 @@ struct SteadyWheel {
     down: bool,
 }
 
-/// The pane widths after the "members first, then lobby" eviction
-/// rules are applied for a given window width, and whether the member
-/// drawer docks or floats.
+/// The widths of the three resizable areas; `0.0` means not in the row.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct PaneLayout {
     lobby_width: f64,
     timeline_width: f64,
-    members_docked: bool,
+    members_width: f64,
 }
 
-/// Decides the panes at `window_width`, keeping the timeline at or
-/// above `TIMELINE_MIN_WIDTH` whenever the window allows it. Order is
-/// fixed: the member drawer stops docking before the lobby is squeezed
-/// below its default, and the rail never shrinks.
+/// Below this the room list gives up its place rather than squeeze the
+/// timeline any further.
+const TIMELINE_FLOOR_WIDTH: f64 = 200.0;
+
+/// Fits the panes into `window_width`. `lobby` and `members` are the
+/// widths the user chose, `None` for a shut pane.
 ///
-/// The threshold is derived from the same tokens the DSL uses, not a
-/// literal: the drawer docks only while the full-width lobby still
-/// leaves the timeline its minimum with the drawer taking its own
-/// width. The 1px pane separators count in the budget — docked, there
-/// are three of them (rail|lobby, lobby|timeline, timeline|members).
-///
-/// Below the threshold the drawer does not disappear: it floats over
-/// the timeline, pinned to the right edge, so the timeline keeps its
-/// full two-separator width and the drawer's border is drawn on top
-/// rather than budgeted. Changed 2026-12-11, because dropping the pane
-/// left the members button flipping a flag nothing could show.
-///
-/// `members_shown` is the drawer's *visibility*, not its mode. Without
-/// it the timeline kept the width a docked drawer would leave even when
-/// the drawer was hidden -- closing the member list made the list
-/// vanish and left its column as an empty strip of background, which is
-/// exactly what it looked like on screen (reported 2026-12-16).
-fn pane_layout(window_width: f64, members_shown: bool) -> PaneLayout {
-    let members_docked = window_width
-        >= RAIL_WIDTH
-            + LOBBY_WIDTH
-            + TIMELINE_MIN_WIDTH
-            + MEMBERS_WIDTH
-            + 3.0 * PANE_SEPARATOR_WIDTH;
-    let lobby_width = if members_docked {
-        LOBBY_WIDTH
-    } else {
-        // The drawer now floats, so only the lobby shrinks from its
-        // default down to its own minimum as the window tightens.
-        (window_width - RAIL_WIDTH - TIMELINE_MIN_WIDTH - 2.0 * PANE_SEPARATOR_WIDTH)
-            .clamp(LOBBY_MIN_WIDTH, LOBBY_WIDTH)
+/// The People column shrinks first, then the room list, each no further
+/// than its minimum, to keep the timeline at `TIMELINE_MIN_WIDTH`. In a
+/// window (or at a scale) too small even for that, the room list is left
+/// out until there is room again. Nothing ever extends past the window.
+fn pane_layout(window_width: f64, lobby: Option<f64>, members: Option<f64>) -> PaneLayout {
+    let separators = |lobby: f64, members: f64| {
+        let count = 1.0 + f64::from(u8::from(lobby > 0.0)) + f64::from(u8::from(members > 0.0));
+        count * PANE_SEPARATOR_WIDTH
     };
-    let timeline_width = if members_docked && members_shown {
-        window_width - RAIL_WIDTH - lobby_width - MEMBERS_WIDTH - 3.0 * PANE_SEPARATOR_WIDTH
-    } else {
-        // No drawer in the row -- either it floats, or it is not shown
-        // at all: the timeline takes everything the two separators and
-        // the lobby leave. When the drawer floats it covers the
-        // timeline's right edge; when it is hidden there is nothing
-        // over it and nothing left behind it.
-        window_width - RAIL_WIDTH - lobby_width - 2.0 * PANE_SEPARATOR_WIDTH
-    };
+    let mut lobby_width = lobby.unwrap_or(0.0);
+    let mut members_width = members.unwrap_or(0.0);
+    let free = |lobby: f64, members: f64| window_width - RAIL_WIDTH - separators(lobby, members);
+
+    let mut over =
+        lobby_width + members_width + TIMELINE_MIN_WIDTH - free(lobby_width, members_width);
+    if over > 0.0 && members_width > 0.0 {
+        let cut = over.min((members_width - MEMBERS_MIN_WIDTH).max(0.0));
+        members_width -= cut;
+        over -= cut;
+    }
+    if over > 0.0 && lobby_width > 0.0 {
+        lobby_width -= over.min((lobby_width - LOBBY_MIN_WIDTH).max(0.0));
+    }
+    if lobby_width > 0.0
+        && free(lobby_width, members_width) - lobby_width - members_width < TIMELINE_FLOOR_WIDTH
+    {
+        lobby_width = 0.0;
+        members_width = members.unwrap_or(0.0);
+    }
+    if members_width > 0.0 {
+        let room = free(lobby_width, members_width) - lobby_width;
+        members_width = members_width
+            .min((room - TIMELINE_FLOOR_WIDTH).max(MEMBERS_MIN_WIDTH))
+            .min(room)
+            .max(0.0);
+    }
+    let timeline_width = (free(lobby_width, members_width) - lobby_width - members_width).max(0.0);
     PaneLayout {
         lobby_width,
         timeline_width,
-        members_docked,
+        members_width,
     }
 }
 
-/// Whether the member drawer is drawn at all. Width deliberately does
-/// not enter: below the dock threshold the drawer still shows, it just
-/// floats over the timeline instead of taking a column. This is the
-/// rule the narrow-window members button depends on.
+/// The room list's preference after its border is dragged to `x`: its
+/// width, held at the minimum down to `LOBBY_SHUT_WIDTH`, or `None` below
+/// that.
+fn dragged_lobby_width(x: f64, window_width: f64, members_width: f64) -> Option<f64> {
+    let width = x - RAIL_WIDTH - PANE_SEPARATOR_WIDTH;
+    if width < LOBBY_SHUT_WIDTH {
+        return None;
+    }
+    let most = window_width - RAIL_WIDTH - members_width - TIMELINE_MIN_WIDTH;
+    Some(width.clamp(
+        LOBBY_MIN_WIDTH,
+        most.clamp(LOBBY_MIN_WIDTH, LOBBY_MAX_WIDTH),
+    ))
+}
+
+/// The People column's width after its border is dragged to `x`. It stops
+/// at its minimum and never shuts this way.
+fn dragged_members_width(x: f64, window_width: f64, lobby_width: f64) -> f64 {
+    let most = window_width - RAIL_WIDTH - lobby_width - TIMELINE_MIN_WIDTH;
+    (window_width - x).clamp(
+        MEMBERS_MIN_WIDTH,
+        most.clamp(MEMBERS_MIN_WIDTH, MEMBERS_MAX_WIDTH),
+    )
+}
+
+/// Whether the People column is drawn at all.
 fn members_drawer_shown(room_open: bool, user_wanted: bool) -> bool {
     room_open && user_wanted
 }
@@ -2328,43 +2457,378 @@ impl HomeScreen {
     }
 
     fn apply_pane_layout(&mut self, cx: &mut Cx, window_width: f64) {
+        let shown = members_drawer_shown(self.open_room_id.is_some(), self.prefs.members_open);
         let layout = pane_layout(
             window_width,
-            members_drawer_shown(self.open_room_id.is_some(), self.members_user_wanted),
+            (!self.prefs.lobby_hidden).then_some(self.prefs.lobby_width),
+            shown.then_some(self.prefs.members_width),
         );
-        if layout.lobby_width != self.applied_lobby_width {
+        if layout == self.layout {
+            return;
+        }
+        let timeline = self.view.portal_list(id!(panes.room_view.timeline));
+        let was_at_end = timeline.is_at_end();
+
+        let lobby = self.view.view(id!(panes.lobby));
+        lobby.set_visible(cx, layout.lobby_width > 0.0);
+        lobby.apply_over(cx, live! { width: (layout.lobby_width) });
+        self.view
+            .view(id!(panes.lobby_sep))
+            .set_visible(cx, layout.lobby_width > 0.0);
+        self.view
+            .view(id!(panes.room_view))
+            .apply_over(cx, live! { width: (layout.timeline_width) });
+        if layout.members_width > 0.0 {
             self.view
-                .view(id!(panes.lobby))
-                .apply_over(cx, live! { width: (layout.lobby_width) });
-            self.applied_lobby_width = layout.lobby_width;
+                .view(id!(panes.members_drawer))
+                .apply_over(cx, live! { width: (layout.members_width) });
         }
-        if layout.timeline_width != self.applied_timeline_width {
-            self.view
-                .view(id!(panes.room_view))
-                .apply_over(cx, live! { width: (layout.timeline_width) });
-            self.applied_timeline_width = layout.timeline_width;
+
+        // The room list's grab zone is centred on its 1px line. The People
+        // one starts at its line: the timeline's scroll bar is just left
+        // of it.
+        let centred = |line: f64| line + PANE_SEPARATOR_WIDTH / 2.0 - SPLITTER_GRAB / 2.0;
+        let lobby_line = if layout.lobby_width > 0.0 {
+            RAIL_WIDTH + PANE_SEPARATOR_WIDTH + layout.lobby_width
+        } else {
+            RAIL_WIDTH
+        };
+        self.view
+            .view(id!(lobby_splitter))
+            .apply_over(cx, live! { margin: {left: (centred(lobby_line))} });
+        let members_splitter = self.view.view(id!(members_splitter));
+        members_splitter.set_visible(cx, layout.members_width > 0.0);
+        if layout.members_width > 0.0 {
+            let line = window_width - layout.members_width - PANE_SEPARATOR_WIDTH;
+            members_splitter.apply_over(cx, live! { margin: {left: (line)} });
         }
-        let members_x = window_width - MEMBERS_WIDTH;
-        if members_x != self.applied_members_x {
-            self.view.view(id!(members_sep)).apply_over(
-                cx,
-                live! {
-                    abs_pos: (DVec2 { x: members_x - PANE_SEPARATOR_WIDTH, y: 0.0 })
-                },
-            );
-            self.view.view(id!(panes.members_drawer)).apply_over(
-                cx,
-                live! {
-                    abs_pos: (DVec2 { x: members_x, y: 0.0 })
-                },
-            );
-            self.applied_members_x = members_x;
+
+        // In a narrow timeline the not-yet-built header buttons give their
+        // room to the title.
+        let roomy = layout.timeline_width >= ROOMY_HEADER_WIDTH;
+        for path in [
+            id!(panes.room_view.room_header.room_actions.header_search_btn),
+            id!(panes.room_view.room_header.room_actions.header_pin_btn),
+            id!(panes.room_view.room_header.room_actions.header_call_btn),
+            id!(panes.room_view.room_header.room_actions.room_menu_btn),
+        ] {
+            self.view.view(path).set_visible(cx, roomy);
         }
-        if layout.members_docked != self.members_docked {
-            self.members_docked = layout.members_docked;
-            self.sync_members_drawer(cx);
+
+        // Narrower rows are taller; a reader at the newest message stays
+        // there.
+        if was_at_end && !self.messages.is_empty() {
+            follow_newest(&timeline, self.messages.len());
+        }
+        self.layout = layout;
+        self.sync_composer_hint(cx);
+    }
+
+    /// Drag handling for both borders. Runs before the tree sees the
+    /// event, so the pane underneath never gets the press.
+    fn handle_splitters(&mut self, cx: &mut Cx, event: &Event) {
+        for which in [Splitter::Lobby, Splitter::Members] {
+            let area = match which {
+                Splitter::Lobby => self.view.widget(id!(lobby_splitter)).area(),
+                Splitter::Members => {
+                    if self.layout.members_width <= 0.0 {
+                        continue;
+                    }
+                    self.view.widget(id!(members_splitter)).area()
+                }
+            };
+            match event.hits(cx, area) {
+                Hit::FingerHoverIn(_) | Hit::FingerHoverOver(_) => {
+                    cx.set_cursor(MouseCursor::ColResize);
+                }
+                Hit::FingerDown(down) if down.is_primary_hit() => {
+                    self.dragging = Some(which);
+                    cx.set_cursor(MouseCursor::ColResize);
+                }
+                Hit::FingerMove(finger) if self.dragging == Some(which) => {
+                    cx.set_cursor(MouseCursor::ColResize);
+                    self.drag_splitter(cx, which, finger.abs.x);
+                }
+                Hit::FingerUp(_) if self.dragging == Some(which) => {
+                    self.dragging = None;
+                    self.save_prefs();
+                }
+                _ => {}
+            }
         }
     }
+
+    fn drag_splitter(&mut self, cx: &mut Cx, which: Splitter, x: f64) {
+        match which {
+            Splitter::Lobby => {
+                let width = dragged_lobby_width(x, self.window_width, self.layout.members_width);
+                self.prefs.lobby_hidden = width.is_none();
+                if let Some(width) = width {
+                    self.prefs.lobby_width = width;
+                }
+            }
+            Splitter::Members => {
+                self.prefs.members_width =
+                    dragged_members_width(x, self.window_width, self.layout.lobby_width);
+            }
+        }
+        self.redraw(cx);
+    }
+
+    fn save_prefs(&self) {
+        let prefs = self.prefs.clone();
+        settings::update(|saved| *saved = prefs);
+    }
+
+    fn set_members_open(&mut self, cx: &mut Cx, open: bool) {
+        self.prefs.members_open = open;
+        self.save_prefs();
+        self.sync_members_drawer(cx);
+        self.redraw(cx);
+    }
+
+    /// Keeps the dialog inside the window at any scale.
+    fn size_settings_dialog(&mut self, cx: &mut Cx, window: DVec2) {
+        let size = dvec2(
+            (window.x - 24.0).clamp(0.0, 560.0),
+            (window.y - 56.0).clamp(0.0, 380.0),
+        );
+        if size == self.applied_dialog {
+            return;
+        }
+        self.applied_dialog = size;
+        self.view
+            .view(id!(settings_modal.settings_dialog))
+            .apply_over(cx, live! { width: (size.x), height: (size.y) });
+    }
+
+    fn open_settings(&mut self, cx: &mut Cx) {
+        if self.settings_open {
+            return;
+        }
+        self.settings_open = true;
+        self.sync_settings_panel(cx);
+        self.sync_settings_page(cx);
+        self.sync_rail_markers(cx);
+        self.view.modal(id!(settings_modal)).open(cx);
+        // Fetched on opening, not on every draw pass.
+        matrix_worker::submit_async_request(MatrixRequest::FetchAccountDisplayName);
+        self.redraw(cx);
+    }
+
+    fn close_settings(&mut self, cx: &mut Cx) {
+        self.settings_open = false;
+        self.dragged_scale = None;
+        self.view.modal(id!(settings_modal)).close(cx);
+        self.sync_rail_markers(cx);
+        self.redraw(cx);
+    }
+
+    /// The dialog's section list, heading and visible page.
+    fn sync_settings_page(&self, cx: &mut Cx) {
+        let page = self.settings_page;
+        let content = |which| page == which;
+        self.view
+            .view(id!(settings_content.account_page))
+            .set_visible(cx, content(SettingsPage::Account));
+        self.view
+            .view(id!(settings_content.appearance_page))
+            .set_visible(cx, content(SettingsPage::Appearance));
+        self.view
+            .view(id!(settings_content.language_page))
+            .set_visible(cx, content(SettingsPage::Language));
+        let heading = match page {
+            SettingsPage::Account => "settings.account",
+            SettingsPage::Appearance => "settings.appearance",
+            SettingsPage::Language => "settings.language",
+        };
+        self.view
+            .label(id!(settings_content.settings_content_head.settings_heading))
+            .set_text(cx, &tr(heading));
+        for (path, which) in [
+            (id!(settings_nav.nav_account), SettingsPage::Account),
+            (id!(settings_nav.nav_appearance), SettingsPage::Appearance),
+            (id!(settings_nav.nav_language), SettingsPage::Language),
+        ] {
+            highlight_nav(cx, &self.view.widget(path), page == which);
+        }
+        self.show_scale(cx, self.dragged_scale.unwrap_or(self.prefs.scale));
+        self.sync_language_slots(cx);
+    }
+
+    fn sync_language_slots(&self, cx: &mut Cx) {
+        let mut choices = vec![(i18n::SYSTEM, tr("language.system"))];
+        choices.extend(i18n::languages().map(|(code, name)| (code, name.to_owned())));
+        for (slot, id) in LANGUAGE_SLOTS.iter().enumerate() {
+            let row = self.view.widget(&[*id]);
+            row.set_visible(cx, slot < choices.len());
+            let Some((code, name)) = choices.get(slot) else {
+                continue;
+            };
+            row.label(id!(nav_label)).set_text(cx, name);
+            highlight_nav(cx, &row, self.prefs.language == *code);
+        }
+    }
+
+    /// Writes `scale` into the slider and its caption.
+    fn show_scale(&self, cx: &mut Cx, scale: f64) {
+        self.view
+            .label(id!(appearance_page.scale_value))
+            .set_text(cx, &format!("x{scale:.2}"));
+        let fraction = (scale - settings::SCALE_MIN) / (settings::SCALE_MAX - settings::SCALE_MIN);
+        self.view
+            .view(id!(appearance_page.scale_slider))
+            .apply_over(cx, live! { draw_bg: { fraction: (fraction) } });
+    }
+
+    pub(crate) fn set_scale(&mut self, cx: &mut Cx, scale: f64) {
+        self.dragged_scale = None;
+        self.prefs.scale = settings::snap_scale(scale);
+        self.save_prefs();
+        self.show_scale(cx, self.prefs.scale);
+        // The next draw event picks the new scale up (`scale.rs`).
+        cx.redraw_all();
+    }
+
+    /// The pointer events of the settings dialog's own controls.
+    fn handle_settings_actions(&mut self, cx: &mut Cx, actions: &Actions) -> bool {
+        for (path, page) in [
+            (id!(settings_nav.nav_account), SettingsPage::Account),
+            (id!(settings_nav.nav_appearance), SettingsPage::Appearance),
+            (id!(settings_nav.nav_language), SettingsPage::Language),
+        ] {
+            if tapped(&self.view.view(path), actions) {
+                self.settings_page = page;
+                self.sync_settings_page(cx);
+                self.redraw(cx);
+                return true;
+            }
+        }
+
+        let slider = self.view.view(id!(appearance_page.scale_slider));
+        let scale_at = |abs: DVec2, rect: Rect| {
+            let fraction =
+                (abs.x - rect.pos.x - SLIDER_KNOB / 2.0) / (rect.size.x - SLIDER_KNOB).max(1.0);
+            settings::snap_scale(
+                settings::SCALE_MIN
+                    + fraction.clamp(0.0, 1.0) * (settings::SCALE_MAX - settings::SCALE_MIN),
+            )
+        };
+        let dragged = slider
+            .finger_down(actions)
+            .map(|down| scale_at(down.abs, down.rect))
+            .or_else(|| {
+                slider
+                    .finger_move(actions)
+                    .map(|finger| scale_at(finger.abs, finger.rect))
+            });
+        if let Some(scale) = dragged {
+            self.dragged_scale = Some(scale);
+            self.show_scale(cx, scale);
+            self.redraw(cx);
+        }
+        if let Some(up) = slider.finger_up(actions) {
+            self.set_scale(cx, scale_at(up.abs, up.rect));
+            return true;
+        }
+        if self
+            .view
+            .button(id!(appearance_page.scale_reset))
+            .clicked(actions)
+        {
+            self.set_scale(cx, 1.0);
+            return true;
+        }
+
+        let codes = std::iter::once(i18n::SYSTEM).chain(i18n::languages().map(|(code, _)| code));
+        for (id, code) in LANGUAGE_SLOTS.iter().zip(codes) {
+            if tapped(&self.view.view(&[*id]), actions) {
+                self.prefs.language = code.to_owned();
+                self.save_prefs();
+                i18n::set_preference(code);
+                self.apply_language(cx);
+                cx.action(LanguageChanged);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Rewrites every string this screen shows in the current language.
+    /// Rows of the lists translate themselves when drawn.
+    pub fn apply_language(&mut self, cx: &mut Cx) {
+        self.view
+            .label(id!(panes.lobby.lobby_category.category_label))
+            .set_text(cx, &tr("lobby.rooms"));
+        self.view
+            .label(id!(panes.members_drawer.members_header.members_title))
+            .set_text(cx, &tr("members.title"));
+        for (path, key) in [
+            (id!(settings_nav.nav_account), "settings.account"),
+            (id!(settings_nav.nav_appearance), "settings.appearance"),
+            (id!(settings_nav.nav_language), "settings.language"),
+            (
+                id!(settings_nav.nav_notifications),
+                "settings.notifications",
+            ),
+            (id!(settings_nav.nav_voice), "settings.voice"),
+        ] {
+            self.view
+                .widget(path)
+                .label(id!(nav_label))
+                .set_text(cx, &tr(key));
+        }
+        self.view
+            .button(id!(settings_nav.settings_logout))
+            .set_text(cx, &tr("settings.logout"));
+        self.view
+            .label(id!(appearance_page.scale_title))
+            .set_text(cx, &tr("settings.scale"));
+        self.view
+            .button(id!(appearance_page.scale_reset))
+            .set_text(cx, &tr("settings.scale_reset"));
+        self.view
+            .label(id!(soon_tip.soon_label))
+            .set_text(cx, &tr("tip.soon"));
+        self.sync_settings_page(cx);
+        self.sync_lobby_header(cx);
+        self.after_list_changed(cx);
+        if let Some(room_id) = self.open_room_id.clone() {
+            self.sync_composer_hint(cx);
+            // An error already on screen is in the old language: ask
+            // again rather than leave it.
+            if self.members_error.take().is_some() {
+                self.members_pending = true;
+                matrix_worker::submit_async_request(MatrixRequest::FetchRoomMembers { room_id });
+            }
+        } else {
+            self.sync_room_header(cx, &tr("room.select"), None);
+            self.sync_composer_hint(cx);
+        }
+        self.sync_members_drawer(cx);
+        self.set_lobby_error(cx, "");
+        cx.redraw_all();
+    }
+
+    fn sync_composer_hint(&self, cx: &mut Cx) {
+        let name = [("name", self.open_room_name.as_str())];
+        let hint = match (&self.open_room_id, self.open_room_is_dm) {
+            (None, _) => tr("composer.message"),
+            (Some(_), true) => trf("composer.message_dm", &name),
+            (Some(_), false) => trf("composer.message_room", &name),
+        };
+        // The input wraps rather than clips, and its box holds one line:
+        // a hint that would not fit falls back to the short one.
+        let hint = if fits_composer(&hint, self.layout.timeline_width) {
+            hint
+        } else {
+            tr("composer.message")
+        };
+        self.view
+            .text_input(id!(panes.room_view.composer.message_input))
+            .set_empty_text(cx, hint);
+    }
+
     /// The list the lobby pane is currently showing. Every index the
     /// room list deals in -- `PortalList` item indices, `hovered_room`,
     /// the one `open_room` is handed -- is an index into *this* slice,
@@ -2378,11 +2842,6 @@ impl HomeScreen {
             // The rail owns the space list, so the lobby's Space view
             // is only ever the selected space's own rooms.
             LobbyTab::Space => &self.space_rooms,
-            // The panel is not a room list, so there are never any rows
-            // to address; returning a real empty slice keeps every
-            // index-taking path (draw, hover, open) trivially safe
-            // while the list itself is hidden.
-            LobbyTab::Settings => &[],
         }
     }
 
@@ -2509,7 +2968,7 @@ impl HomeScreen {
                 set_message_header(cx, &row, message);
                 row
             };
-            row.label(id!(body)).set_text(cx, &message.body);
+            row.label(id!(body)).set_text(cx, &message_text(message));
             row.draw_all(cx, &mut Scope::empty());
         }
     }
@@ -2527,10 +2986,14 @@ impl HomeScreen {
                 continue;
             };
             match entry {
-                MemberEntry::Header { title, count } => {
+                MemberEntry::Header { admins, count } => {
+                    let key = if *admins {
+                        "members.admins"
+                    } else {
+                        "members.members"
+                    };
                     let row = list.item(cx, index, live_id!(member_group));
-                    row.label(id!(group_label))
-                        .set_text(cx, &format!("{title} \u{2014} {count}"));
+                    row.label(id!(group_label)).set_text(cx, &trn(key, *count));
                     row.draw_all(cx, &mut Scope::empty());
                 }
                 MemberEntry::Member(member) => {
@@ -2731,18 +3194,21 @@ impl HomeScreen {
             .label(id!(settings_modal
                 .settings_dialog
                 .settings_content
+                .account_page
                 .settings_name))
             .set_text(cx, name);
         self.view
             .label(id!(settings_modal
                 .settings_dialog
                 .settings_content
+                .account_page
                 .settings_user_id))
             .set_text(cx, &self.user_id);
         self.view
             .label(id!(settings_modal
                 .settings_dialog
                 .settings_content
+                .account_page
                 .settings_avatar
                 .initial))
             .set_text(cx, &crate::theme::initials(name));
@@ -2750,6 +3216,7 @@ impl HomeScreen {
             .widget(id!(settings_modal
                 .settings_dialog
                 .settings_content
+                .account_page
                 .settings_avatar))
             .apply_over(
                 cx,
@@ -2867,7 +3334,7 @@ impl HomeScreen {
         self.members.clear();
         if !admins.is_empty() {
             self.members.push(MemberEntry::Header {
-                title: "ADMINS",
+                admins: true,
                 count: admins.len(),
             });
             self.members
@@ -2875,7 +3342,7 @@ impl HomeScreen {
         }
         if !regular.is_empty() {
             self.members.push(MemberEntry::Header {
-                title: "MEMBERS",
+                admins: false,
                 count: regular.len(),
             });
             self.members
@@ -2911,21 +3378,12 @@ impl HomeScreen {
     /// open, on both fetch outcomes, on the members-button toggle and
     /// on `reset`.
     ///
-    /// `members_docked` does not gate the drawer: it only chooses
-    /// between a docked column and a floating overlay over the
-    /// timeline, so the toggle works at every window width. The close
-    /// button is shown only while floating, where the drawer covers
-    /// the room header's members button. Its separator hides with the
-    /// drawer — a border line down nothing would draw.
     fn sync_members_drawer(&self, cx: &mut Cx) {
-        let show = members_drawer_shown(self.open_room_id.is_some(), self.members_user_wanted);
+        let show = members_drawer_shown(self.open_room_id.is_some(), self.prefs.members_open);
         self.view
             .view(id!(panes.members_drawer))
             .set_visible(cx, show);
         self.view.view(id!(members_sep)).set_visible(cx, show);
-        self.view
-            .view(id!(panes.members_drawer.members_header.members_close_btn))
-            .set_visible(cx, show && !self.members_docked);
         if !show {
             return;
         }
@@ -2946,20 +3404,20 @@ impl HomeScreen {
         // empty fetch; the error is the higher-priority fact and the
         // status line stays empty rather than contradicting it.
         let status = if !error.is_empty() {
-            ""
+            String::new()
         } else if self.members_pending {
-            "Loading..."
+            tr("members.loading")
         } else if self.members.is_empty() {
-            "No members."
+            tr("members.empty")
         } else {
-            ""
+            String::new()
         };
         self.view
             .label(id!(panes
                 .members_drawer
                 .members_empty_row
                 .members_empty_label))
-            .set_text(cx, status);
+            .set_text(cx, &status);
         self.view
             .view(id!(panes.members_drawer.members_empty_row))
             .set_visible(cx, !status.is_empty());
@@ -3043,16 +3501,7 @@ impl HomeScreen {
                     .room_avatar_dm))
                 .set_visible(cx, false);
         }
-        // The mockup's placeholder: `Message #<name>` for a room,
-        // `Message <name>` for a DM (design/script.js's `selectRoom`).
-        let placeholder = if is_dm {
-            format!("Message {name}")
-        } else {
-            format!("Message #{name}")
-        };
-        self.view
-            .text_input(id!(panes.room_view.composer.message_input))
-            .set_empty_text(cx, placeholder);
+        self.sync_composer_hint(cx);
     }
 
     /// Hides the header avatar and control cluster and returns the
@@ -3069,7 +3518,7 @@ impl HomeScreen {
             .set_visible(cx, false);
         self.view
             .text_input(id!(panes.room_view.composer.message_input))
-            .set_empty_text(cx, "Message".to_owned());
+            .set_empty_text(cx, tr("composer.message"));
     }
 
     /// Retitles the lobby header to match the current view. One place,
@@ -3082,13 +3531,12 @@ impl HomeScreen {
         // the Home view is "Home", not "Rooms" -- "Rooms" is the
         // category heading *inside* it.
         let title = match self.tab {
-            LobbyTab::Home => "Home".to_owned(),
-            LobbyTab::Direct => "Direct Messages".to_owned(),
+            LobbyTab::Home => tr("lobby.home"),
+            LobbyTab::Direct => tr("lobby.direct"),
             LobbyTab::Space => self
                 .selected_space
                 .as_ref()
-                .map_or_else(|| "Home".to_owned(), |space| space.display_name.clone()),
-            LobbyTab::Settings => "Settings".to_owned(),
+                .map_or_else(|| tr("lobby.home"), |space| space.display_name.clone()),
         };
         self.view
             .label(id!(panes.lobby.lobby_header.lobby_title))
@@ -3154,15 +3602,15 @@ impl HomeScreen {
         // vs an empty space (`space_fetch_pending`, so the wait doesn't
         // read as "this space is empty").
         let text = match (len, self.tab, self.space_fetch_pending) {
-            (0, LobbyTab::Home, _) => "No rooms yet.",
-            (0, LobbyTab::Direct, _) => "No direct messages yet.",
-            (0, LobbyTab::Space, true) => "Loading...",
-            (0, LobbyTab::Space, false) => "No rooms in this space yet.",
-            _ => "",
+            (0, LobbyTab::Home, _) => tr("lobby.empty_home"),
+            (0, LobbyTab::Direct, _) => tr("lobby.empty_direct"),
+            (0, LobbyTab::Space, true) => tr("lobby.loading"),
+            (0, LobbyTab::Space, false) => tr("lobby.empty_space"),
+            _ => String::new(),
         };
         self.view
             .label(id!(panes.lobby.empty_row.empty_label))
-            .set_text(cx, text);
+            .set_text(cx, &text);
         // The row, not the label: see `error_row`'s DSL comment.
         self.view
             .view(id!(panes.lobby.empty_row))
@@ -3196,25 +3644,7 @@ impl HomeScreen {
         // The selected space's marker is drawn with its own list item;
         // this covers the fixed rail controls.
         self.sync_rail_markers(cx);
-        // Settings is a dialog over the whole window now, not a pane
-        // swap -- the mockup's `#settingsOverlay`. It is still a
-        // `LobbyTab` because everything else about it is unchanged:
-        // the rail marks the avatar, and opening it is what triggers
-        // the display-name fetch.
-        let settings = self.tab == LobbyTab::Settings;
         self.sync_lobby_category(cx);
-        let modal = self.view.modal(id!(settings_modal));
-        if settings {
-            modal.open(cx);
-        } else {
-            modal.close(cx);
-        }
-        if settings {
-            // Only on the transition *into* the view: the tap that
-            // selects it is the fetch trigger, not every draw pass.
-            self.sync_settings_panel(cx);
-            matrix_worker::submit_async_request(MatrixRequest::FetchAccountDisplayName);
-        }
         // A `PortalList` has one scroll position: without this the new
         // view opens scrolled to wherever the old list was left, which
         // past the end of a shorter list is a blank pane. Same
@@ -3244,7 +3674,7 @@ impl HomeScreen {
         self.view
             .view(id!(panes.lobby.lobby_category.category_chevron_right))
             .set_visible(cx, self.rooms_collapsed);
-        let listed = self.tab != LobbyTab::Settings && !(grouped && self.rooms_collapsed);
+        let listed = !(grouped && self.rooms_collapsed);
         self.view
             .view(id!(panes.lobby.room_list_holder))
             .set_visible(cx, listed);
@@ -3271,12 +3701,14 @@ impl HomeScreen {
         );
         // The account avatar carries its own fill, so only its marker
         // answers to the active state.
-        self.view.widget(id!(panes.rail.user_avatar.marker)).apply_over(
-            cx,
-            live! {
-                draw_bg: { color: (Vec4::from_u32(marker_color(self.tab == LobbyTab::Settings))) }
-            },
-        );
+        self.view
+            .widget(id!(panes.rail.user_avatar.marker))
+            .apply_over(
+                cx,
+                live! {
+                    draw_bg: { color: (Vec4::from_u32(marker_color(self.settings_open))) }
+                },
+            );
     }
 
     /// The mockup's `.rail-item.is-active`, for one icon tab: the bar
@@ -3351,6 +3783,28 @@ impl HomeScreen {
             return;
         }
         let messages = snapshot.messages;
+        let timeline = self.view.portal_list(id!(panes.room_view.timeline));
+        // Decided from what was on screen before this snapshot.
+        let near_end = self.messages.is_empty()
+            || timeline.is_at_end()
+            || hidden_below(cx, &timeline, self.messages.len()) <= FOLLOW_ZONE;
+        let own_arrived = self.awaiting_own_message
+            && newest_from(&messages, &self.user_id) > newest_from(&self.messages, &self.user_id);
+        if own_arrived {
+            self.awaiting_own_message = false;
+        }
+        let follow = near_end || own_arrived;
+        // Older history can be inserted above; a reader stays on the
+        // message they were on, not on its old index.
+        let anchor = self
+            .messages
+            .get(timeline.first_id())
+            .filter(|_| !follow)
+            .and_then(|old| {
+                messages.iter().position(|new| {
+                    new.timestamp_ms == old.timestamp_ms && new.sender == old.sender
+                })
+            });
         // The whole list is in hand here, so this is where "same sender
         // as the message above" and "opens a new local calendar day" are
         // decided. Doing either in `draw_timeline` would mean reaching
@@ -3360,6 +3814,14 @@ impl HomeScreen {
         self.continued = compute_continued(&messages, &day_starts);
         self.starts_new_day = day_starts;
         self.messages = messages;
+        if follow && !self.messages.is_empty() {
+            follow_newest(&timeline, self.messages.len());
+        } else {
+            timeline.set_tail_range(false);
+            if let Some(anchor) = anchor {
+                timeline.set_first_id(anchor);
+            }
+        }
         self.redraw(cx);
     }
 
@@ -3389,9 +3851,10 @@ impl HomeScreen {
         self.members.clear();
         self.members_pending = false;
         self.members_error = None;
-        // The drawer preference is this account's; the next login
-        // starts with the drawer wanted, like a fresh session.
-        self.members_user_wanted = true;
+        self.awaiting_own_message = false;
+        self.open_room_name.clear();
+        self.settings_page = SettingsPage::Account;
+        self.close_settings(cx);
         // A view preference of the account that just left; the next
         // one opens its lobby expanded.
         self.rooms_collapsed = false;
@@ -3433,7 +3896,7 @@ impl HomeScreen {
         self.sync_settings_panel(cx);
         // No room selected, so no topic either -- the helper clears
         // both lines and hides the topic row.
-        self.sync_room_header(cx, "Select a room", None);
+        self.sync_room_header(cx, &tr("room.select"), None);
         // The avatar, the control cluster and the room-shaped
         // placeholder belong to the previous account's room; none of
         // them may stay mounted.
@@ -3516,6 +3979,8 @@ impl HomeScreen {
         // untouched for a room with no draft is the defect being fixed.
         composer.set_text(cx, &restored);
         self.open_room_id = Some(room_id.clone());
+        self.open_room_name.clone_from(&display_name);
+        self.awaiting_own_message = false;
         self.sync_room_header(cx, &display_name, topic.as_deref());
         self.show_room_avatar(cx, is_dm, &display_name, &room_id);
         // Optimistic, ungated clear: purely a view-level "loading" cue
@@ -3567,7 +4032,29 @@ impl HomeScreen {
     fn sync_rail_spaces_height(&mut self, cx: &mut Cx, window_height: f64) {
         let content = self.spaces.len() as f64 * crate::theme::RAIL_SPACE_ROW_HEIGHT
             + crate::theme::RAIL_SPACES_SLACK;
-        let room_left = (window_height - crate::theme::RAIL_FIXED_HEIGHT).max(0.0);
+        // A short window (or a large scale) must not push the account
+        // circle -- the way into settings -- off the bottom.
+        let compact = window_height
+            < crate::theme::RAIL_FIXED_HEIGHT + 2.0 * crate::theme::RAIL_SPACE_ROW_HEIGHT;
+        if compact != self.rail_compact {
+            self.rail_compact = compact;
+            for path in [
+                id!(panes.rail.explore_tab),
+                id!(panes.rail.create_space_tab),
+                id!(panes.rail.footer_sep),
+                id!(panes.rail.feedback_tab),
+                id!(panes.rail.search_tab),
+                id!(panes.rail.inbox_tab),
+            ] {
+                self.view.view(path).set_visible(cx, !compact);
+            }
+        }
+        let fixed = if compact {
+            crate::theme::RAIL_COMPACT_HEIGHT
+        } else {
+            crate::theme::RAIL_FIXED_HEIGHT
+        };
+        let room_left = (window_height - fixed).max(0.0);
         let height = content.min(room_left);
         if (height - self.applied_spaces_height).abs() < f64::EPSILON {
             return;
@@ -3702,6 +4189,91 @@ impl HomeScreen {
     }
 }
 
+/// Narrowest timeline that still has room for every header control.
+const ROOMY_HEADER_WIDTH: f64 = 440.0;
+
+/// Whether `hint` fits on the composer's one line beside its three
+/// buttons, judged by an average glyph width at its font size.
+fn fits_composer(hint: &str, timeline_width: f64) -> bool {
+    const GLYPH: f64 = 8.5;
+    const FURNITURE: f64 = 190.0;
+    hint.chars().count() as f64 * GLYPH <= timeline_width - FURNITURE
+}
+
+/// Hidden height under the viewport, about one message, within which a
+/// reader still counts as being at the newest one.
+const FOLLOW_ZONE: f64 = 64.0;
+
+/// Roughly one row, for messages too far down to have been drawn.
+const UNDRAWN_ROW_HEIGHT: f64 = 24.0;
+
+/// How far the newest of `len` messages ends below the timeline's lower
+/// edge, as of the last draw.
+fn hidden_below(cx: &Cx, list: &PortalListRef, len: usize) -> f64 {
+    let viewport = list.area().rect(cx);
+    for index in (len.saturating_sub(4)..len).rev() {
+        let Some((_, item)) = list.get_item(index) else {
+            continue;
+        };
+        let row = item.area().rect(cx);
+        if row.size.y <= 0.0 {
+            continue;
+        }
+        let drawn = row.pos.y + row.size.y - viewport.pos.y - viewport.size.y;
+        return drawn + (len - 1 - index) as f64 * UNDRAWN_ROW_HEIGHT;
+    }
+    f64::INFINITY
+}
+
+/// Puts the newest of `len` messages at the bottom of the timeline.
+fn follow_newest(list: &PortalListRef, len: usize) {
+    list.set_tail_range(true);
+    list.set_first_id_and_scroll(len.saturating_sub(1), 0.0);
+}
+
+/// The newest timestamp among `sender`'s messages.
+fn newest_from(messages: &[TimelineMessage], sender: &str) -> Option<u64> {
+    messages
+        .iter()
+        .filter(|message| message.sender == sender)
+        .map(|message| message.timestamp_ms)
+        .max()
+}
+
+/// The text of a message row. The one line the client writes itself -- a
+/// message it could not decrypt -- is translated here.
+fn message_text(message: &TimelineMessage) -> String {
+    match message.undecryptable {
+        None => message.body.clone(),
+        Some("utd.message") => tr("utd.message"),
+        Some(reason) => trf("utd.with_reason", &[("reason", &tr(reason))]),
+    }
+}
+
+/// A click that ended on the view it started on, not a drag.
+fn tapped(view: &ViewRef, actions: &Actions) -> bool {
+    view.finger_up(actions)
+        .is_some_and(|finger| finger.was_tap() && finger.is_over)
+}
+
+/// Marks a settings row as the current one.
+fn highlight_nav(cx: &mut Cx, row: &WidgetRef, active: bool) {
+    let (fill, text) = if active {
+        (
+            crate::theme::COLOR_BG_CONTAINER_ACTIVE,
+            crate::theme::COLOR_ON_CONTAINER,
+        )
+    } else {
+        (
+            crate::theme::COLOR_BG_CONTAINER,
+            crate::theme::COLOR_ON_CONTAINER_DIM,
+        )
+    };
+    row.apply_over(cx, live! { draw_bg: { color: (Vec4::from_u32(fill)) } });
+    row.label(id!(nav_label))
+        .apply_over(cx, live! { draw_text: { color: (Vec4::from_u32(text)) } });
+}
+
 /// The rail's active-tab bar: `--primary-main` when the tab is the
 /// one showing, and fully transparent otherwise. Transparent rather
 /// than hidden, so the bar keeps its 4px of the row and the circle
@@ -3781,41 +4353,28 @@ impl WidgetMatchEvent for HomeScreen {
             }
         }
 
-        // The rail's account avatar opens the settings dialog. The
-        // view underneath it is remembered, because closing the dialog
-        // has to put the lobby back where it was rather than dropping
-        // everyone on Home.
-        if let Some(finger_up) = self
-            .view
-            .view(id!(panes.rail.user_avatar))
-            .finger_up(actions)
-            && finger_up.was_tap()
-            && finger_up.is_over
-        {
-            if self.tab != LobbyTab::Settings {
-                self.tab_before_settings = self.tab;
-            }
-            self.select_tab(cx, LobbyTab::Settings);
+        // The rail's account avatar opens the settings dialog, over
+        // whatever the lobby is showing.
+        if tapped(&self.view.view(id!(panes.rail.user_avatar)), actions) {
+            self.open_settings(cx);
             return;
         }
 
         // Closing it: the ✕, or anything `Modal` itself counts as a
-        // dismissal -- Escape, or a click on the scrim outside the
-        // panel. Both end in the same place, so the lobby returns to
-        // the view the dialog was opened over.
-        if self.tab == LobbyTab::Settings {
+        // dismissal -- Escape, or a click on the scrim.
+        if self.settings_open {
             let closed = self.view.modal(id!(settings_modal)).dismissed(actions)
-                || self
-                    .view
-                    .view(id!(settings_modal
-                        .settings_dialog
-                        .settings_content
+                || tapped(
+                    &self.view.view(id!(settings_content
                         .settings_content_head
-                        .settings_close_btn))
-                    .finger_up(actions)
-                    .is_some_and(|finger_up| finger_up.was_tap() && finger_up.is_over);
+                        .settings_close_btn)),
+                    actions,
+                );
             if closed {
-                self.select_tab(cx, self.tab_before_settings);
+                self.close_settings(cx);
+                return;
+            }
+            if self.handle_settings_actions(cx, actions) {
                 return;
             }
         }
@@ -3827,7 +4386,7 @@ impl WidgetMatchEvent for HomeScreen {
         // attach button hangs off the field and tips above it, the four
         // header actions sit under a line and tip below, and the rail
         // and settings nav keep the rail's beside position.
-        let inert: [(&[LiveId], TipSide); 13] = [
+        let inert: [(&[LiveId], TipSide); 12] = [
             (id!(panes.rail.explore_tab), TipSide::Beside),
             (id!(panes.rail.create_space_tab), TipSide::Beside),
             (id!(panes.rail.feedback_tab), TipSide::Beside),
@@ -3850,10 +4409,6 @@ impl WidgetMatchEvent for HomeScreen {
                 TipSide::Below,
             ),
             (id!(panes.room_view.composer.attach_btn), TipSide::Above),
-            (
-                id!(settings_modal.settings_dialog.settings_nav.nav_appearance),
-                TipSide::Beside,
-            ),
             (
                 id!(settings_modal
                     .settings_dialog
@@ -3899,37 +4454,23 @@ impl WidgetMatchEvent for HomeScreen {
             return;
         }
 
-        // The header's members button — the one live header control.
-        // It flips the user's preference, and the preference is honoured
-        // at every width: below the dock threshold the drawer floats
-        // instead of being suppressed.
-        if let Some(finger_up) = self
-            .view
-            .view(id!(panes.room_view.room_header.room_actions.members_btn))
-            .finger_up(actions)
-            && finger_up.was_tap()
-            && finger_up.is_over
-        {
-            self.members_user_wanted = !self.members_user_wanted;
-            self.sync_members_drawer(cx);
-            self.redraw(cx);
+        // The People column opens and shuts from these two controls only.
+        if tapped(
+            &self
+                .view
+                .view(id!(panes.room_view.room_header.room_actions.members_btn)),
+            actions,
+        ) {
+            self.set_members_open(cx, !self.prefs.members_open);
             return;
         }
-
-        // The floating drawer's own close button. Below the threshold
-        // the drawer covers the room header's members button, so this
-        // is the way out while it is open; it only clears the
-        // preference, since the drawer is already shown.
-        if let Some(finger_up) = self
-            .view
-            .view(id!(panes.members_drawer.members_header.members_close_btn))
-            .finger_up(actions)
-            && finger_up.was_tap()
-            && finger_up.is_over
-        {
-            self.members_user_wanted = false;
-            self.sync_members_drawer(cx);
-            self.redraw(cx);
+        if tapped(
+            &self
+                .view
+                .view(id!(panes.members_drawer.members_header.members_close_btn)),
+            actions,
+        ) {
+            self.set_members_open(cx, false);
             return;
         }
 
@@ -4067,6 +4608,13 @@ impl WidgetMatchEvent for HomeScreen {
                     body,
                     send_id,
                 });
+                // Sending always brings the reader to their message.
+                self.awaiting_own_message = true;
+                if !self.messages.is_empty() {
+                    let timeline = self.view.portal_list(id!(panes.room_view.timeline));
+                    follow_newest(&timeline, self.messages.len());
+                    self.redraw(cx);
+                }
             }
         }
 
@@ -4150,6 +4698,7 @@ impl WidgetMatchEvent for HomeScreen {
                         send_id,
                     } => {
                         tracing::warn!(%room_id, send_id, %error, "a send failed");
+                        self.awaiting_own_message = false;
                         self.set_lobby_error(cx, error);
                     }
                 }
@@ -4289,53 +4838,46 @@ fn compute_day_starts(messages: &[TimelineMessage]) -> Vec<bool> {
     starts
 }
 
-/// Russian genitive month names, indexed by `month0` (January = 0).
-const MONTHS_RU_GENITIVE: [&str; 12] = [
-    "января",
-    "февраля",
-    "марта",
-    "апреля",
-    "мая",
-    "июня",
-    "июля",
-    "августа",
-    "сентября",
-    "октября",
-    "ноября",
-    "декабря",
-];
-
-/// The divider caption for a message: `Сегодня`, `Вчера`, or a
-/// day-and-month date in Russian, with the year only when it differs
-/// from the current one. Compared by local date, not UTC.
+/// The divider caption for a message: today, yesterday, or a
+/// day-and-month date, with the year only when it differs from the current
+/// one. Compared by local date, not UTC.
 fn format_day_label(timestamp_ms: u64) -> String {
-    format_day_label_at(timestamp_ms, &Local::now())
+    format_day_label_at(i18n::current_code(), timestamp_ms, &Local::now())
 }
 
-/// Testable half of `format_day_label`: `now` is passed in so the
-/// today/yesterday/year branches can be pinned without a clock.
+/// Testable half of `format_day_label`: the language and `now` are passed
+/// in.
 ///
 /// An unconvertible timestamp renders as an empty string, matching
 /// `format_timestamp`: a blank divider is a cosmetic gap, whereas a
 /// panic would take the draw pass with it and the epoch would put a
 /// wrong date on screen.
-fn format_day_label_at(timestamp_ms: u64, now: &DateTime<Local>) -> String {
+fn format_day_label_at(language: &str, timestamp_ms: u64, now: &DateTime<Local>) -> String {
     let Some(date) = local_date(timestamp_ms) else {
         return String::new();
     };
     let today = now.date_naive();
     if date == today {
-        return "Сегодня".to_owned();
+        return i18n::trf_in(language, "date.today", &[]);
     }
     if Some(date) == today.pred_opt() {
-        return "Вчера".to_owned();
+        return i18n::trf_in(language, "date.yesterday", &[]);
     }
-    let month = MONTHS_RU_GENITIVE[date.month0() as usize];
-    if date.year() == today.year() {
-        format!("{} {}", date.day(), month)
+    let month = i18n::trf_in(language, &format!("month.{}", date.month()), &[]);
+    let key = if date.year() == today.year() {
+        "date.day_month"
     } else {
-        format!("{} {} {}", date.day(), month, date.year())
-    }
+        "date.day_month_year"
+    };
+    i18n::trf_in(
+        language,
+        key,
+        &[
+            ("day", &date.day().to_string()),
+            ("month", &month),
+            ("year", &date.year().to_string()),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -4359,6 +4901,7 @@ mod tests {
 
     fn timeline_message(sender: &str, timestamp_ms: u64) -> TimelineMessage {
         TimelineMessage {
+            undecryptable: None,
             sender: sender.to_owned(),
             sender_display_name: None,
             body: String::new(),
@@ -4519,11 +5062,11 @@ mod tests {
     fn day_label_says_today_and_yesterday() {
         let now = local_noon(2026, 12, 10);
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2026, 12, 10)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2026, 12, 10)), &now),
             "Сегодня"
         );
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2026, 12, 9)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2026, 12, 9)), &now),
             "Вчера"
         );
     }
@@ -4532,11 +5075,11 @@ mod tests {
     fn day_label_without_year_for_same_year() {
         let now = local_noon(2026, 12, 10);
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2026, 12, 8)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2026, 12, 8)), &now),
             "8 декабря"
         );
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2026, 7, 1)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2026, 7, 1)), &now),
             "1 июля"
         );
     }
@@ -4545,11 +5088,11 @@ mod tests {
     fn day_label_adds_year_outside_the_current_year() {
         let now = local_noon(2026, 12, 10);
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2025, 12, 8)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2025, 12, 8)), &now),
             "8 декабря 2025"
         );
         assert_eq!(
-            format_day_label_at(timestamp_of(local_noon(2027, 1, 3)), &now),
+            format_day_label_at("ru", timestamp_of(local_noon(2027, 1, 3)), &now),
             "3 января 2027"
         );
     }
@@ -4560,95 +5103,93 @@ mod tests {
     }
 
     #[test]
-    fn wide_window_docks_every_pane() {
-        for width in [1280.0, 1600.0] {
-            let layout = pane_layout(width, true);
-            assert!(layout.members_docked, "members should dock at {width}");
-            assert_eq!(layout.lobby_width, LOBBY_WIDTH);
-            // Timeline is the remainder, with the drawer and the three
-            // pane separators taken out, and is above its minimum.
-            assert_eq!(
-                layout.timeline_width,
-                width
-                    - RAIL_WIDTH
-                    - layout.lobby_width
-                    - MEMBERS_WIDTH
-                    - 3.0 * PANE_SEPARATOR_WIDTH
-            );
-            assert!(layout.timeline_width >= TIMELINE_MIN_WIDTH);
+    fn a_wide_window_gives_every_pane_its_chosen_width() {
+        let layout = pane_layout(1600.0, Some(300.0), Some(280.0));
+        assert_eq!(layout.lobby_width, 300.0);
+        assert_eq!(layout.members_width, 280.0);
+        assert_eq!(layout.timeline_width, 1600.0 - 66.0 - 3.0 - 580.0);
+    }
+
+    #[test]
+    fn shut_panes_leave_their_room_to_the_timeline() {
+        let layout = pane_layout(1024.0, None, None);
+        assert_eq!(layout.lobby_width, 0.0);
+        assert_eq!(layout.members_width, 0.0);
+        assert_eq!(layout.timeline_width, 1024.0 - 66.0 - 1.0);
+    }
+
+    #[test]
+    fn no_pane_ever_leaves_the_window() {
+        for width in 100..2000 {
+            let width = f64::from(width);
+            for (lobby, members) in [
+                (Some(520.0), Some(480.0)),
+                (Some(290.0), None),
+                (None, Some(266.0)),
+            ] {
+                let layout = pane_layout(width, lobby, members);
+                let used = 66.0 + layout.lobby_width + layout.members_width + layout.timeline_width;
+                assert!(used <= width || layout.timeline_width == 0.0, "{width}");
+                assert!(layout.members_width <= (width - 67.0).max(0.0), "{width}");
+                assert_eq!(
+                    layout.members_width > 0.0,
+                    members.is_some() && width > 68.0
+                );
+            }
         }
     }
 
     #[test]
-    fn narrow_window_floats_members_over_the_timeline() {
-        let layout = pane_layout(930.0, true);
-        assert!(!layout.members_docked);
-        // Full lobby still leaves the timeline readable at 930px, and
-        // the floating drawer no longer takes width out of it.
-        assert_eq!(layout.lobby_width, LOBBY_WIDTH);
+    fn a_tight_window_shrinks_people_then_rooms_then_drops_rooms() {
+        let layout = pane_layout(900.0, Some(290.0), Some(266.0));
+        assert_eq!(layout.members_width, MEMBERS_MIN_WIDTH);
+        assert_eq!(layout.lobby_width, 900.0 - 66.0 - 3.0 - 200.0 - 360.0);
+        // 1024px at x2.00.
+        let layout = pane_layout(512.0, Some(290.0), Some(266.0));
+        assert_eq!(layout.lobby_width, 0.0);
+        assert!(layout.members_width > 0.0 && layout.timeline_width >= 200.0);
+    }
+
+    #[test]
+    fn dragging_the_room_list_below_its_minimum_shuts_it() {
+        // Shut below 110px; held at the minimum from there up to it.
+        assert_eq!(dragged_lobby_width(176.0, 1600.0, 0.0), None);
         assert_eq!(
-            layout.timeline_width,
-            930.0 - RAIL_WIDTH - layout.lobby_width - 2.0 * PANE_SEPARATOR_WIDTH
-        );
-        assert!(layout.timeline_width >= TIMELINE_MIN_WIDTH);
-    }
-
-    #[test]
-    fn threshold_is_the_sum_of_the_pane_tokens() {
-        // Three separators while docked: rail|lobby, lobby|timeline,
-        // timeline|members.
-        let threshold = RAIL_WIDTH
-            + LOBBY_WIDTH
-            + TIMELINE_MIN_WIDTH
-            + MEMBERS_WIDTH
-            + 3.0 * PANE_SEPARATOR_WIDTH;
-        assert!(pane_layout(threshold, true).members_docked);
-        assert!(!pane_layout(threshold - 1.0, true).members_docked);
-    }
-
-    #[test]
-    fn lobby_stops_at_its_own_minimum() {
-        // Two separators remain in the row once the drawer floats.
-        let layout = pane_layout(
-            RAIL_WIDTH + LOBBY_MIN_WIDTH + TIMELINE_MIN_WIDTH + 2.0 * PANE_SEPARATOR_WIDTH,
-            true,
-        );
-        assert!(!layout.members_docked);
-        assert_eq!(layout.lobby_width, LOBBY_MIN_WIDTH);
-        assert_eq!(layout.timeline_width, TIMELINE_MIN_WIDTH);
-    }
-
-    #[test]
-    fn closing_the_drawer_gives_its_column_to_the_timeline() {
-        // The defect this covers: the list was hidden and its column
-        // was left as an empty strip, because the width was decided
-        // from the dock threshold alone.
-        let width = 1600.0;
-        let shown = pane_layout(width, true);
-        let hidden = pane_layout(width, false);
-        assert!(shown.members_docked && hidden.members_docked);
-        assert_eq!(shown.lobby_width, hidden.lobby_width);
-        assert_eq!(
-            hidden.timeline_width,
-            shown.timeline_width + MEMBERS_WIDTH + PANE_SEPARATOR_WIDTH,
-            "the drawer's column and its separator both go to the timeline"
+            dragged_lobby_width(177.0, 1600.0, 0.0),
+            Some(LOBBY_MIN_WIDTH)
         );
         assert_eq!(
-            hidden.timeline_width,
-            width - RAIL_WIDTH - hidden.lobby_width - 2.0 * PANE_SEPARATOR_WIDTH
+            dragged_lobby_width(200.0, 1600.0, 0.0),
+            Some(LOBBY_MIN_WIDTH)
+        );
+        assert_eq!(dragged_lobby_width(367.0, 1600.0, 0.0), Some(300.0));
+        assert_eq!(
+            dragged_lobby_width(1500.0, 1600.0, 0.0),
+            Some(LOBBY_MAX_WIDTH)
         );
     }
 
     #[test]
-    fn narrow_window_honours_the_members_toggle() {
-        let layout = pane_layout(930.0, true);
-        // Below the dock threshold the drawer floats rather than being
-        // suppressed, so the user's toggle must still show it. This is
-        // the regression the floating mode exists to prevent.
-        assert!(!layout.members_docked);
-        assert!(members_drawer_shown(true, true));
-        assert!(!members_drawer_shown(true, false));
-        assert!(!members_drawer_shown(false, true));
+    fn every_language_has_a_slot_beside_system() {
+        // Strictly fewer: the first slot is System.
+        assert!(i18n::languages().count() < LANGUAGE_SLOTS.len());
+    }
+
+    #[test]
+    fn the_people_column_stops_at_its_minimum() {
+        assert_eq!(
+            dragged_members_width(1599.0, 1600.0, 290.0),
+            MEMBERS_MIN_WIDTH
+        );
+        assert_eq!(dragged_members_width(1300.0, 1600.0, 290.0), 300.0);
+        assert_eq!(dragged_members_width(0.0, 1600.0, 290.0), MEMBERS_MAX_WIDTH);
+    }
+
+    #[test]
+    fn only_the_users_own_messages_count_as_their_newest() {
+        let messages = [timeline_message("@me:x", 1), timeline_message("@you:x", 9)];
+        assert_eq!(newest_from(&messages, "@me:x"), Some(1));
+        assert_eq!(newest_from(&messages, "@nobody:x"), None);
     }
 
     #[test]

@@ -46,3 +46,18 @@ brackets. Text candidates are not positioned at the scale (IME window).
 
 Seen, not changed: at x2.00 in 1024x768 with People open the timeline is 200px,
 the composer field is too narrow for its hint and the room name is clipped.
+
+## Windows: what was and was not checked
+
+Cross-build of the current code for `x86_64-pc-windows-gnu`: compiles.
+
+Under Wine (not Windows; code as of 2026-12-22, before the follow-up above
+except the slider fix): login, People column, jump to own message, dragging
+and shutting both panes, settings over the room list, scale x0.60/x2.00 and
+reset, language switch and its persistence, icons at 125% with and without the
+`MxIcon` snap (visibly sharper with it).
+
+Not checked anywhere but Linux: the resize cursor, and the follow-up changes
+(shut threshold, Ctrl+0, People grab zone, text alignment).
+
+**Open:** items 1-9 on a real Windows machine, the blurry icons first.

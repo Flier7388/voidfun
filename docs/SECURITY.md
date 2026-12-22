@@ -35,6 +35,12 @@ What this repo does own is where those files live
   it, or by a *successful* new login whose own session has been saved. The last case does not revoke the
   replaced device's token on the server.
 
+**Accepted, not implemented yet** (owner, 2026-12-23): the planned keyring
+storage uses `keyring` 3.6.3, which creates Windows Credential Manager entries
+with `CRED_PERSIST_ENTERPRISE`, with no option to change it. On a domain
+account with a roaming profile the tokens and the database key therefore
+travel to the user's other machines.
+
 ## Transport
 `matrix-client` refuses to send a password or token over plain HTTP: the
 homeserver address is checked as typed, after `.well-known` discovery and

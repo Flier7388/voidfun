@@ -2486,12 +2486,25 @@ impl HomeScreen {
             members_splitter.apply_over(cx, live! { margin: {left: (centred(line))} });
         }
 
+        // In a narrow timeline the not-yet-built header buttons give their
+        // room to the title.
+        let roomy = layout.timeline_width >= ROOMY_HEADER_WIDTH;
+        for path in [
+            id!(panes.room_view.room_header.room_actions.header_search_btn),
+            id!(panes.room_view.room_header.room_actions.header_pin_btn),
+            id!(panes.room_view.room_header.room_actions.header_call_btn),
+            id!(panes.room_view.room_header.room_actions.room_menu_btn),
+        ] {
+            self.view.view(path).set_visible(cx, roomy);
+        }
+
         // Narrower rows are taller; a reader at the newest message stays
         // there.
         if was_at_end && !self.messages.is_empty() {
             follow_newest(&timeline, self.messages.len());
         }
         self.layout = layout;
+        self.sync_composer_hint(cx);
     }
 
     /// Drag handling for both borders. Runs before the tree sees the
@@ -2792,6 +2805,13 @@ impl HomeScreen {
             (None, _) => tr("composer.message"),
             (Some(_), true) => trf("composer.message_dm", &name),
             (Some(_), false) => trf("composer.message_room", &name),
+        };
+        // The input wraps rather than clips, and its box holds one line:
+        // a hint that would not fit falls back to the short one.
+        let hint = if fits_composer(&hint, self.layout.timeline_width) {
+            hint
+        } else {
+            tr("composer.message")
         };
         self.view
             .text_input(id!(panes.room_view.composer.message_input))
@@ -4156,6 +4176,17 @@ impl HomeScreen {
         );
         true
     }
+}
+
+/// Narrowest timeline that still has room for every header control.
+const ROOMY_HEADER_WIDTH: f64 = 440.0;
+
+/// Whether `hint` fits on the composer's one line beside its three
+/// buttons, judged by an average glyph width at its font size.
+fn fits_composer(hint: &str, timeline_width: f64) -> bool {
+    const GLYPH: f64 = 8.5;
+    const FURNITURE: f64 = 190.0;
+    hint.chars().count() as f64 * GLYPH <= timeline_width - FURNITURE
 }
 
 /// Hidden height under the viewport, about one message, within which a

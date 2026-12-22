@@ -70,12 +70,17 @@ pub fn current_code() -> &'static str {
     LANGUAGES[current()].code
 }
 
-/// `(code, own name)` of every language, in menu order.
+/// `(code, own name)` of every language, in menu order: English, the
+/// fallback, closes the list.
 pub fn languages() -> impl Iterator<Item = (&'static str, &'static str)> {
-    LANGUAGES.iter().map(|language| {
-        let name = language.strings.get("_name").map_or(language.code, |n| n);
-        (language.code, name)
-    })
+    LANGUAGES
+        .iter()
+        .skip(1)
+        .chain(&LANGUAGES[..1])
+        .map(|language| {
+            let name = language.strings.get("_name").map_or(language.code, |n| n);
+            (language.code, name)
+        })
 }
 
 fn current() -> usize {

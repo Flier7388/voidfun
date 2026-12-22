@@ -172,9 +172,11 @@ without it `RUST_LOG` does nothing whatsoever. Default is quiet; set
   fetching arbitrary endpoints.
 - **Local git exists since 2026-12-22** (the project moved to
   `~/ai/code/matrix`; `git/`, `graphify-out/` and Windows builds are
-  ignored). The GitHub remote is still published separately; staging dir is
-  `/home/lor1kos/github` (rsync + commit + push from there). Commits
-  carry `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`.
+  ignored). Since 2026-12-22 local `main` tracks GitHub `origin/main`
+  (`Flier7388/voidfun`): publishing is a plain fast-forward push, done by
+  the human (`/push` in the bot, or `git push`); agents never push. QA
+  screenshots with a real server's members stay local (`.git/info/exclude`).
+  Commits carry `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`.
 - `/disk/D` is abandoned — a half-broken Windows partition that stopped
   accepting writes. Read-only if at all.
 - **Don't run Nix GC preemptively.** Only when actually blocked.

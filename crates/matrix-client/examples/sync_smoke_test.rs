@@ -38,6 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Private and randomly named: the store holds this device's E2EE keys,
     // and is removed when the guard drops.
+    #[cfg_attr(not(unix), allow(unused_mut))] // only Unix sets permissions below
     let mut store_dir = tempfile::Builder::new();
     #[cfg(unix)]
     store_dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));

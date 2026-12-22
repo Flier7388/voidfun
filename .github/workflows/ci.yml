@@ -4,9 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Only `flutter-windows-build` is gated on this; the two Makepad
-  # release builds (Linux and Windows) run on push/PR with the checks.
   workflow_dispatch:
+
+# Every job runs third-party actions; none needs to write to the repo.
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -70,8 +72,7 @@ jobs:
       # makepad-platform links win32/d3d11, which the runner has — the
       # X11/ALSA/Pulse libs the Linux jobs install are Linux-only.
       - run: cargo build --release --bin matrix-client --locked
-      # Replaces the Flutter artifact as the thing the owner actually
-      # clicks: click paths can't be synthesised on their Linux desktop
+      # The thing the owner actually clicks: click paths can't be synthesised on their Linux desktop
       # (XWayland) and their Windows machine is only intermittently
       # powered, so CI handing over a ready .exe is the whole
       # verification route for opening a room, hover/selected states,
@@ -115,45 +116,6 @@ jobs:
           path: target/release/matrix-client
           retention-days: 14
 
-  # The old Dart UI. Being replaced by Makepad, NOT deleted, so this
-  # stays runnable — but no longer on every push/PR: it's a ~10-minute
-  # Flutter+Cargokit build of a UI nobody is changing. Run it from the
-  # Actions tab if a Flutter regression ever needs checking.
-  flutter-windows-build:
-    name: flutter build windows (manual)
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.96.0
-      - uses: Swatinem/rust-cache@v2
-      # Pinned to the same Flutter version the project's Nix devShell
-      # resolves (`flutter --version` under `.#flutter`, checked
-      # 2026-11-09), so this build and local `flutter build linux`
-      # stay comparable.
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: "3.47.4"
-          channel: stable
-      - run: flutter pub get
-        working-directory: flutter
-      # `flutter build windows` drives Cargokit under the hood, which
-      # cross-compiles the `app_bridge` crate (crates/matrix-client's
-      # FFI surface) for the Windows target itself — no separate
-      # `cargo build --target x86_64-pc-windows-msvc` step needed.
-      - run: flutter build windows
-        working-directory: flutter
-      # Nothing else in this job persists the build — without this the
-      # runner just throws the .exe away, so there's no way to actually
-      # get hold of it short of owning a Windows machine to build on.
-      - uses: actions/upload-artifact@v4
-        with:
-          # Distinct from the Makepad job's artifact, which has taken
-          # over the plain `matrix-client-windows` name.
-          name: matrix-client-windows-flutter
-          path: flutter/build/windows/x64/runner/Release/
-          retention-days: 14
-
   deny:
     name: cargo deny check
     runs-on: ubuntu-latest
@@ -167,6 +129,10 @@ jobs:
   audit:
     name: cargo audit
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The action reports its result as a check run.
+      checks: write
     steps:
       - uses: actions/checkout@v7
       # Verified: rustsec/audit-check@v2 runs `cargo audit` against
@@ -176,11 +142,6 @@ jobs:
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-
-  # NOTE: the Android cross-check job that used to live here was tied to
-  # the retired `iced` UI spike (see examples/legacy-iced-ui-spike and
-  # docs/ARCHITECTURE.md). It will come back once the Rust↔Flutter FFI
-  # crate exists and Android is confirmed as a target platform.
 
   # NOTE: the `dtolnay/rust-toolchain@<version>` pins above read 1.95.0
   # until 2026-12-09, which contradicted rust-toolchain.toml's 1.96.0

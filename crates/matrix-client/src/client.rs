@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use futures_util::Stream;
+use matrix_sdk::reqwest::Url;
 use matrix_sdk::{Client, SessionChange};
 use matrix_sdk_ui::spaces::SpaceService;
 use matrix_sdk_ui::sync_service::SyncService;
@@ -22,14 +23,45 @@ pub struct MatrixClient {
     pub(crate) homeserver_url: String,
 }
 
+/// Rejects a homeserver address that would carry credentials in the clear.
+///
+/// Loopback is exempt because nothing leaves the machine; that is what
+/// `local-server/` and the mock-server tests use.
+fn ensure_secure_transport(url: &Url) -> Result<(), ClientError> {
+    let is_loopback = url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    if url.scheme() == "https" || (url.scheme() == "http" && is_loopback) {
+        Ok(())
+    } else {
+        Err(ClientError::InsecureHomeserver(
+            url.host_str().unwrap_or("this address").to_owned(),
+        ))
+    }
+}
+
 async fn build_client(homeserver_url: &str, store_path: &Path) -> Result<Client, ClientError> {
+    // Before any request: discovery over plain HTTP could itself be
+    // tampered with. A bare server name does not parse as an `http` URL
+    // and is always looked up over HTTPS by the SDK.
+    let homeserver_url = homeserver_url.trim();
+    if let Ok(url) = Url::parse(homeserver_url)
+        && url.scheme() == "http"
+    {
+        ensure_secure_transport(&url)?;
+    }
+
     // `server_name_or_homeserver_url` (not `homeserver_url`) accepts
     // either a bare server name or a full URL, assumes HTTPS, and does
     // `.well-known/matrix/client` discovery for the bare-name case —
     // without it, typing just a domain (e.g. `matrix.org`) into the
     // login screen failed to find the server; only a full
     // `https://matrix.org` worked.
-    Ok(Client::builder()
+    let client = Client::builder()
         .server_name_or_homeserver_url(homeserver_url)
         .sqlite_store(store_path, None)
         // Without this, an expired access token is handed back to the
@@ -39,7 +71,11 @@ async fn build_client(homeserver_url: &str, store_path: &Path) -> Result<Client,
         // token can outlive its short-lived access token.
         .handle_refresh_tokens()
         .build()
-        .await?)
+        .await?;
+    // Again on the address discovery settled on: `.well-known` may name
+    // an `http://` homeserver whatever scheme it was served over.
+    ensure_secure_transport(&client.homeserver())?;
+    Ok(client)
 }
 
 impl MatrixClient {
@@ -65,6 +101,8 @@ impl MatrixClient {
             .request_refresh_token()
             .send()
             .await?;
+        // The login response may move the client to another base URL.
+        ensure_secure_transport(&client.homeserver())?;
         let sync_service = SyncService::builder(client.clone()).build().await?;
         let space_service = SpaceService::new(client.clone()).await;
         Ok(Self {
@@ -113,7 +151,7 @@ impl MatrixClient {
     /// condition and has no new [`Session`] to hand out. If the caller
     /// falls behind, the missed rotations collapse into one current
     /// snapshot on the next read rather than replaying stale tokens.
-    pub fn subscribe_to_session_updates(&self) -> impl Stream<Item = Session> + use<'_> {
+    pub fn subscribe_to_session_updates(&self) -> impl Stream<Item = Session> + Send + use<> {
         session_updates(
             self.client.clone(),
             self.homeserver_url.clone(),
@@ -246,7 +284,7 @@ mod tests {
     use serde_json::json;
     use tokio::sync::broadcast;
 
-    use super::{MatrixClient, build_client, session_updates};
+    use super::{MatrixClient, Url, build_client, ensure_secure_transport, session_updates};
     use crate::ClientError;
     use crate::client::test_support::test_client;
     use crate::session::Session;
@@ -259,6 +297,61 @@ mod tests {
             .expect("system clock is after 1970")
             .as_nanos();
         std::env::temp_dir().join(format!("matrix-client-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn plain_http_is_only_allowed_on_loopback() {
+        for allowed in [
+            "https://matrix.org",
+            "http://localhost:6167",
+            "http://127.0.0.1:6167",
+            "http://[::1]:6167",
+        ] {
+            let url = Url::parse(allowed).expect("a valid URL");
+            assert!(ensure_secure_transport(&url).is_ok(), "{allowed}");
+        }
+        for refused in [
+            "http://matrix.org",
+            "http://192.168.1.5:8008",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "ftp://matrix.org",
+        ] {
+            let url = Url::parse(refused).expect("a valid URL");
+            assert!(ensure_secure_transport(&url).is_err(), "{refused}");
+        }
+    }
+
+    // The refusal has to come before the password is sent anywhere.
+    #[tokio::test]
+    async fn login_refuses_a_plain_http_homeserver() {
+        let store_path = temp_store_path();
+        let result =
+            MatrixClient::login("http://matrix.invalid", "test", "password", &store_path).await;
+
+        assert!(matches!(result, Err(ClientError::InsecureHomeserver(_))));
+        assert!(!store_path.exists(), "refused before the store was opened");
+    }
+
+    // An HTTPS or loopback lookup can still point at an `http://` server.
+    #[tokio::test]
+    async fn login_refuses_a_plain_http_server_named_by_discovery() {
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server
+            .mock_well_known()
+            .respond_with_code_and_json(
+                200,
+                json!({"m.homeserver": {"base_url": "http://matrix.invalid"}}),
+            )
+            .mount()
+            .await;
+        server.mock_login().ok().never().mount().await;
+
+        let store_path = temp_store_path();
+        let result = MatrixClient::login(&server.uri(), "test", "password", &store_path).await;
+        assert!(result.is_err(), "the password must not be sent");
+        let _ = std::fs::remove_dir_all(&store_path);
     }
 
     // Regression test for the missing `.request_refresh_token()`: the mock
@@ -382,7 +475,10 @@ mod tests {
             .await;
 
         let client = test_client(&server).await;
-        client.logout().await.expect("logout should reach the server");
+        client
+            .logout()
+            .await
+            .expect("logout should reach the server");
     }
 
     // A server-side logout can fail (network down, token already dead).

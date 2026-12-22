@@ -5,7 +5,7 @@ to rediscover the layout, the build commands, or the traps.
 
 ## What this is
 
-A Matrix client. Rust backend on `matrix-sdk` 0.19.1, UI in **Makepad**
+A Matrix client. Rust backend on `matrix-sdk` 0.20.1, UI in **Makepad**
 (`makepad-widgets = "1.0.0"` from crates.io — deliberately *not*
 robrix's git fork; `deny.toml` sets `sources.allow-git = []`).
 
@@ -170,18 +170,33 @@ without it `RUST_LOG` does nothing whatsoever. Default is quiet; set
   A stored session for `@test:voidfun.net` exists and the owner has
   authorised using it for verification; that does not extend to
   fetching arbitrary endpoints.
-- **This directory is not a git repo on purpose.** There is no local
-  history anywhere. The GitHub remote is the only copy; staging dir is
+- **Local git exists since 2026-12-22** (the project moved to
+  `~/ai/code/matrix`; `git/`, `graphify-out/` and Windows builds are
+  ignored). The GitHub remote is still published separately; staging dir is
   `/home/lor1kos/github` (rsync + commit + push from there). Commits
   carry `Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>`.
 - `/disk/D` is abandoned — a half-broken Windows partition that stopped
   accepting writes. Read-only if at all.
 - **Don't run Nix GC preemptively.** Only when actually blocked.
 - The owner's desktop is `DISPLAY=:0`, a real session under niri. App
-  windows are XWayland; **synthesised clicks do not reach them**
-  (`xdotool windowactivate` fails). Screenshots work:
+  windows are XWayland. Screenshots work:
   `niri msg action screenshot-window --id N`, output lands in
-  `~/Pictures/Screenshots/`. Click paths need a human.
+  `~/Pictures/Screenshots/`.
+  **Clicks, hover and the wheel CAN be driven** (established
+  2026-12-17; this line used to say they could not): `tools/xev.py`
+  sends `XSendEvent` with explicit coordinates straight to the X
+  window. Run it as `nix shell --impure --expr 'with import
+  (builtins.getFlake "nixpkgs") {}; python3.withPackages (p:
+  [p.python-xlib])' --command python3 -I tools/xev.py <xid>
+  m:X:Y c:X:Y:BUTTON s:SEC` (button 4 = wheel up, 5 = down). Get
+  `<xid>` from `xdotool search --name '^Matrix client$'`. Event
+  coordinates are screenshot coordinates minus the 32px niri title
+  bar. Plain `xdotool click` / `click --window` do NOT reach: the
+  first is XTEST, which niri does not route, the second takes its
+  coordinates from a stale `XQueryPointer`. Always confirm a test
+  reached the window with a positive control (hover a row, scroll the
+  timeline) before trusting an unchanged screenshot. Keyboard input is
+  untested.
 - Power outages make the owner's Windows machine unavailable at random;
   lean on CI rather than asking for manual verification there.
 
@@ -204,7 +219,7 @@ So:
 - If a task needs no Rust at all (authoring assets, say), say so
   explicitly — "Rust не трогать, тестов не писать" — or the agent will
   invent work to do.
-- Back the target files up before every run. There is no git here, and
+- Commit (or back the target files up) before every run, and
   **a run that exhausts the balance dies wherever it was**, leaving the
   tree half-edited.
 
@@ -226,10 +241,95 @@ window appears. An XWayland race in Makepad's startup, not ours; once
 the window is up it is stable. If a launch produces no window, just
 launch again — do not go looking for a regression you did not cause.
 
+## State as of 2026-12-16
+
+The **border rule** is in the code and is the thing to keep: a
+worker→UI payload whose meaning depends on the open room or the
+logged-in account carries a `SESSION_EPOCH` (bumped only in
+`install_client`/`shutdown_client`) *and* the room/space it answers
+for, and the UI drops a payload that matches neither. Four of the
+audit's findings were instances of its absence; all four are closed
+(`reports/2026-12-16-border-tags-and-per-room-drafts.md`). Room id
+alone is not enough — `reset()` does not drain the static queues, so a
+previous account's payload passes a room-only check whenever the next
+account opens the same room id. Add the tags to any new response.
+
+Composer drafts are per room (`Drafts` in `home_screen.rs`), kept in
+memory, dropped on logout. The logic is a plain struct on purpose: the
+composer needs a `Cx`, its rules do not, and that is what made them
+testable.
+
+A second pass the same day closed two more: the silently swallowed
+send (`SendText` now carries the room the UI meant, and a mismatch with
+the worker's own `OPEN_ROOM` is reported instead of being sent to
+whatever that was) and the `expect` on the data directory, which now
+falls back to a temporary one. A third pass closed the last one, the cancelled
+subscription's initial snapshot: the three subscription queues carry
+`Tagged { epoch, value }` too. **All eight audit findings are now
+closed.**
+
+The epoch filter sits in front of every room-list snapshot and was
+seen working on screen on 2026-12-16 (login, two rooms, two spaces, one
+DM). If the lobby ever comes up empty after this date, suspect
+`sync_session_epoch`/`set_rooms` first. The epoch is adopted from the
+worker in `handle_signal`, *not* from `LoginAction::Success` — an
+earlier draft did the latter and would have emptied the room list,
+because actions and signals have no mutual ordering and these
+subscriptions push again only on a change.
+
+The 2026-12-13 session regression (`matrix_worker::session_tests::worker_session_lifecycle`,
+a loopback mock homeserver) **has now actually run and passed** — it had
+never executed when that report was written, because the editing sandbox
+denied a listening socket. Loopback works here, so that test is ordinary
+from now on.
+
+The palette is Arctic Mint since 2026-12-15 (`theme.rs`); `login_screen.rs`
+was outside that pass, so check it against the mockup before trusting
+its colours.
+
+## State as of 2026-12-12
+
+**`reports/2026-12-12-joint-audit-with-codex.md`** is the first review
+of this project by a second model (Codex, `gpt-5.6-luna`, read-only).
+Eight defects stand, none fixed; one of its findings was refuted and
+one it missed was found while refuting it. Read it before touching the
+worker/UI boundary — three of the eight live there, and all three are
+the same missing tag: a response that does not say which room or which
+account it answers for. `RoomMembersAction` is the pattern that gets it
+right.
+
+Two of its findings turned out to be 0.2.0 `security` items already
+open since 2026-12-09 (unpersisted token rotation, unrevoked logout).
+Both items' text was stale — each one's `matrix-client` half is now
+written and tested, and only the worker's call is missing — and both
+have been corrected in `ROADMAP.md`. The general trap: **an unused
+`pub fn` in a library crate is not dead code to rustc**, so a function
+can carry a doc comment explaining why you must call it and have no
+caller at all.
+
+A sweep for that, worth re-running after any change to the client
+crate's surface — and note `.bak` files in `crates/matrix-ui/src/`
+silently pollute it:
+
+```
+for fn in $(grep -rhoP '^\s*pub (async )?fn \K\w+' crates/matrix-client/src/*.rs | sort -u); do
+  n=$(grep -rn --include=*.rs "\b$fn\b" crates/matrix-ui/src/ | grep -v '\.bak' | wc -l)
+  [ "$n" = 0 ] && echo "NEVER CALLED: $fn"
+done
+```
+
 ## State as of 2026-12-10
 
-Read `reports/2026-12-10-readability-pass-and-the-icon-subpath-trap.md`
-first — it is the current handoff. The earlier
+**`reports/2026-12-10-handoff.md` is the handoff before it**, and it maps the four passes of that day, the traps each
+one turned up, what is left open and why each open item is stuck.
+The next obvious piece of work named there is per-sender avatars in
+the timeline.
+
+The rest of this section is the earlier history of the same day, kept
+because the handoff summarises rather than repeats it.
+
+`reports/2026-12-10-readability-pass-and-the-icon-subpath-trap.md`
+was the handoff before it. The earlier
 `2026-12-10-visual-passes-and-session-wipe.md` holds the evidence
 screenshot and the defects that report opened; three of its four are now
 closed. The section below describes 2026-12-09 and is kept for history.
@@ -301,3 +401,29 @@ errors on every startup; CI yml not yet updated for Makepad;
 `nix/flake.nix` uses deprecated `xorg.libX11`/`libXcursor` names.
 Avatars in room rows are deferred to after the alpha, by the owner's
 decision.
+
+<!-- tgbots:collab:begin -->
+## Совместная работа агентов (tgbots)
+
+Эта папка работает в режиме `collab`: Claude Code и Codex делают задачи через
+Telegram-бота одновременно, и каждый — в своей ветке. Правила:
+
+1. **Своя ветка, своя рабочая копия.** Агент работает в `tgbots/data/worktrees/<папка>/<агент>`,
+   ветка `tg/<агент>`. В основную папку и в ветку `main` агенты не пишут; сливает только бот.
+2. **Перед началом прочитать `context` в задаче** — это чужие изменения, уже подтянутые в ветку.
+   Изменения интерфейсов, форматов данных и зависимостей из `api_changes` обязательны к учёту.
+3. **Чужие занятые файлы не трогать.** Список приходит в задаче; нужно изменить — сообщить
+   статусом `blocked` с полем `need`.
+4. **Коммитить в своей ветке простыми командами:** `git add <пути>`, затем
+   `git commit -m "T12: что сделано"`. Если git недоступен (песочница) — не повторять,
+   бот закоммитит оставшиеся правки от имени агента.
+5. **Запрещено:** `push`, `reset --hard`, `rebase`, `checkout` других веток, `merge`,
+   `--force`, правка истории, удаление чужих веток.
+6. **Последняя строка ответа — JSON-результат** одной строкой:
+   `{"v":1,"type":"result","id":"T12","from":"<агент>","status":"done|blocked|failed","commit":"<sha или null>","files":[...],"sum":"<до 600 символов>","api_changes":[...],"need":null}`.
+   Изменения интерфейсов, форматов данных и зависимостей — обязательно в `api_changes`.
+7. **Секреты** (`.env`, токены, ключи) не коммитить и не выводить. Бот копирует `.env`
+   в рабочую копию сам; проверка перед слиянием ищет секреты в добавленных строках.
+8. Слияние в `main` делает бот после проверок, по одной ветке за раз. При конфликте бот
+   останавливается и пишет человеку; ничего не теряется. Свести конфликт — `/resolve <агент>`.
+<!-- tgbots:collab:end -->

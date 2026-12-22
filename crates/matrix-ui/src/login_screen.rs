@@ -185,7 +185,6 @@ impl WidgetMatchEvent for LoginScreen {
                 homeserver_url,
                 username,
                 password,
-                store_path: matrix_worker::sqlite_store_path(),
             });
             self.redraw(cx);
         }
@@ -199,7 +198,9 @@ impl WidgetMatchEvent for LoginScreen {
                     // Dart's `widget.onLoggedIn(client)` callback, just
                     // via `Cx::post_action` instead of a passed-in
                     // closure -- there's no caller to call back into).
-                    LoginAction::Success(_session) => {}
+                    // The field outlives the login: left alone, the
+                    // password would still be sitting in it after logout.
+                    LoginAction::Success(_session) => password_input.set_text(cx, ""),
                     LoginAction::Failure(error) => {
                         error_label.set_text(cx, error);
                     }
@@ -212,6 +213,7 @@ impl WidgetMatchEvent for LoginScreen {
             // the worker's own restore attempt. See this file's header.
             if action.downcast_ref::<NotLoggedIn>().is_some() {
                 self.set_form_busy(cx, false);
+                password_input.set_text(cx, "");
                 self.redraw(cx);
             }
         }

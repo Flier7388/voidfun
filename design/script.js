@@ -580,5 +580,40 @@ document.getElementById('pinBtn').addEventListener('click', (e) => {
   openPopoutAt(pinPopout, e.currentTarget);
 });
 
+/* ===== Переключатель тем ===== */
+const THEME_KEY = 'mx-theme-preview';
+const THEME_DEFAULT = 'cinny';
+
+function applyTheme(theme) {
+  const next = theme || THEME_DEFAULT;
+  document.documentElement.setAttribute('data-theme', next);
+  document.querySelectorAll('[data-theme-value]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.themeValue === next);
+  });
+}
+
+function initThemeSwitcher() {
+  let saved = THEME_DEFAULT;
+  try {
+    saved = localStorage.getItem(THEME_KEY) || THEME_DEFAULT;
+  } catch (e) {
+    saved = THEME_DEFAULT;
+  }
+  applyTheme(saved);
+  document.querySelectorAll('[data-theme-value]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const theme = btn.dataset.themeValue;
+      applyTheme(theme);
+      try {
+        localStorage.setItem(THEME_KEY, theme);
+      } catch (e) {
+        /* ignore storage errors */
+      }
+    });
+  });
+}
+
+initThemeSwitcher();
+
 /* ===== Инициализация ===== */
 selectRoom('general');

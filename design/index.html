@@ -4,6 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cinny</title>
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem('mx-theme-preview') || 'cinny';
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {
+      document.documentElement.setAttribute('data-theme', 'cinny');
+    }
+  })();
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -299,6 +309,12 @@
     <p id="topicDialogText"></p>
     <button class="btn" id="closeTopicBtn">Close</button>
   </div>
+</div>
+
+<div class="theme-switcher" id="themeSwitcher" aria-label="Theme switcher">
+  <button class="theme-switcher__btn" type="button" data-theme-value="cinny">Cinny</button>
+  <button class="theme-switcher__btn" type="button" data-theme-value="mint">Arctic Mint</button>
+  <button class="theme-switcher__btn" type="button" data-theme-value="graphite">Graphite Orange</button>
 </div>
 
 <script src="script.js"></script>

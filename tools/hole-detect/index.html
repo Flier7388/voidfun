@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hole detection</title>
+<body style="background:#111;color:#eee;font:12px monospace">
+<svg id="stage" width="0" height="0"></svg>
+<pre id="out">working…</pre>
+<script src="pieces.js"></script>
+<script>
+// PIECES: {icon: {full: "<d>", parts: ["<d>", ...]}} where every part
+// is already re-rooted to absolute coordinates by the Python splitter.
+//
+// A part is a HOLE when its own interior is mostly *unfilled* in the
+// finished icon — which is exactly what the inside of a ring, or of
+// an outlined star, looks like. A part whose interior is filled is an
+// island in its own right, even when it sits inside another part's
+// box (a smiley's eyes).
+const NS = 'http://www.w3.org/2000/svg';
+const stage = document.getElementById('stage');
+
+function mk(d) {
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', d);
+  stage.appendChild(p);
+  return p;
+}
+
+const result = {};
+for (const [name, icon] of Object.entries(PIECES)) {
+  const full = mk(icon.full);
+  const marks = [];
+  for (const d of icon.parts) {
+    const part = mk(d);
+    const box = part.getBBox();
+    let inside = 0;
+    let filled = 0;
+    const STEPS = 60;
+    for (let a = 1; a < STEPS; a++) {
+      for (let b = 1; b < STEPS; b++) {
+        const pt = stage.createSVGPoint();
+        pt.x = box.x + (box.width * a) / STEPS;
+        pt.y = box.y + (box.height * b) / STEPS;
+        if (!part.isPointInFill(pt)) continue;
+        inside++;
+        if (full.isPointInFill(pt)) filled++;
+      }
+    }
+    const frac = inside ? filled / inside : 0;
+    marks.push({ frac: +frac.toFixed(2), island: frac >= 0.5 });
+    part.remove();
+  }
+  result[name] = marks.map((m) => (m.island ? '+' : '-')).join('');
+  full.remove();
+}
+document.getElementById('out').textContent = JSON.stringify(result, null, 1);
+</script>
+</body>

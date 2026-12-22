@@ -13,7 +13,7 @@
 use makepad_widgets::*;
 
 use crate::home_screen::HomeScreen;
-use crate::matrix_worker::{self, LoginAction, MatrixRequest, NotLoggedIn};
+use crate::matrix_worker::{self, LoginAction, MatrixRequest, NotLoggedIn, RestoreFailed};
 
 live_design! {
     // `use link::widgets::*;`, NOT `link widgets;`. The two look alike
@@ -26,6 +26,8 @@ live_design! {
     // running it — `cargo check` cannot see inside the DSL.
     use link::widgets::*;
     use link::theme::*;
+    use crate::theme::*;
+    use crate::widgets::*;
     use crate::login_screen::LoginScreen;
     use crate::home_screen::HomeScreen;
 
@@ -50,8 +52,8 @@ live_design! {
                     // `show_home_screen` toggle `visible` -- Makepad has
                     // no cheap way to construct/destroy a widget
                     // subtree on the fly the way returning a different
-                    // widget from `build()` does. Both start invisible:
-                    // neither is correct before the startup restore
+                    // widget from `build()` does. All start invisible:
+                    // none is correct before the startup restore
                     // attempt (`matrix_worker.rs`'s `matrix_worker_task`
                     // preamble) reports in, same as Dart's `restoring`
                     // stage showing neither screen, just a spinner (not
@@ -59,6 +61,40 @@ live_design! {
                     // scope).
                     login_screen = <LoginScreen> { visible: false }
                     home_screen = <HomeScreen> { visible: false }
+                    // The saved session exists but could not be restored.
+                    offline_screen = <View> {
+                        visible: false
+                        width: Fill, height: Fill
+                        align: {x: 0.5, y: 0.5}
+                        flow: Down, spacing: 12
+                        show_bg: true
+                        draw_bg: { color: (COLOR_BG_CONTAINER) }
+
+                        <Label> {
+                            text: "No connection"
+                            draw_text: {
+                                color: (COLOR_ON_CONTAINER)
+                                text_style: <THEME_FONT_BOLD> { font_size: 14 }
+                            }
+                        }
+                        offline_error = <Label> {
+                            width: 360
+                            draw_text: {
+                                color: (COLOR_CRITICAL_MAIN)
+                                text_style: { font_size: 10.0 }
+                            }
+                        }
+                        retry_button = <MxButtonPrimary> {
+                            width: 280, height: Fit
+                            text: "Retry"
+                        }
+                        // The way out when retrying can never work: the
+                        // server is gone, or the saved session is refused.
+                        sign_in_button = <MxButton> {
+                            width: 280, height: Fit
+                            text: "Sign in again"
+                        }
+                    }
                 }
             }
         }
@@ -143,24 +179,34 @@ impl MatchEvent for App {
         // statement.
         let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
         if let Some(mut home_screen) = home_screen_ref.borrow_mut::<HomeScreen>() {
+            // Before anything is drained: the epoch these snapshots
+            // are matched against. Taken from the worker rather than
+            // from `LoginAction::Success`, because that action and this
+            // signal have no ordering relative to each other -- see
+            // `sync_session_epoch`.
+            home_screen.sync_session_epoch(matrix_worker::current_session_epoch());
+            // Each snapshot carries the login it was produced for;
+            // the counts are logged before the screen's own epoch
+            // check, so the log still shows a snapshot that is about to
+            // be dropped rather than hiding it.
             if let Some(rooms) = matrix_worker::drain_rooms() {
                 // Pairs with the worker's own count: the same number on
                 // both sides means the snapshot crossed the bridge and
                 // any remaining problem is in drawing, a different one
                 // means the bridge itself is losing snapshots.
-                tracing::info!("home screen received {} room(s)", rooms.len());
-                home_screen.set_rooms(cx, rooms);
+                tracing::info!("home screen received {} room(s)", rooms.value.len());
+                home_screen.set_rooms(cx, rooms.epoch, rooms.value);
             }
             if let Some(rooms) = matrix_worker::drain_direct_rooms() {
-                tracing::info!("home screen received {} direct room(s)", rooms.len());
-                home_screen.set_direct_rooms(cx, rooms);
+                tracing::info!("home screen received {} direct room(s)", rooms.value.len());
+                home_screen.set_direct_rooms(cx, rooms.epoch, rooms.value);
             }
             if let Some(spaces) = matrix_worker::drain_spaces() {
-                tracing::info!("home screen received {} space(s)", spaces.len());
-                home_screen.set_spaces(cx, spaces);
+                tracing::info!("home screen received {} space(s)", spaces.value.len());
+                home_screen.set_spaces(cx, spaces.epoch, spaces.value);
             }
-            if let Some((generation, messages)) = matrix_worker::drain_timeline_messages() {
-                home_screen.set_messages(cx, generation, messages);
+            if let Some(snapshot) = matrix_worker::drain_timeline_messages() {
+                home_screen.set_messages(cx, snapshot);
             }
         }
         // Drained so a stale snapshot never sits in the queue past this
@@ -170,7 +216,28 @@ impl MatchEvent for App {
     }
 
     fn handle_actions(&mut self, cx: &mut Cx, actions: &Actions) {
+        if self
+            .ui
+            .button(id!(main_window.body.offline_screen.retry_button))
+            .clicked(actions)
+        {
+            self.set_retrying(cx, true);
+            matrix_worker::submit_async_request(MatrixRequest::RetryRestore);
+        }
+        if self
+            .ui
+            .button(id!(main_window.body.offline_screen.sign_in_button))
+            .clicked(actions)
+        {
+            // The same as finding no session, for both this and the login
+            // form. The saved session stays on disk: a login only sets it
+            // aside and brings it back if it fails.
+            cx.action(NotLoggedIn);
+        }
         for action in actions {
+            if let Some(RestoreFailed(error)) = action.downcast_ref::<RestoreFailed>() {
+                self.show_offline_screen(cx, error);
+            }
             if let Some(LoginAction::Success(session)) = action.downcast_ref::<LoginAction>() {
                 self.show_home_screen(cx);
                 // The settings panel's user ID and avatar colour come
@@ -180,7 +247,19 @@ impl MatchEvent for App {
                 // method on `HomeScreen`.
                 let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
                 if let Some(mut home_screen) = home_screen_ref.borrow_mut::<HomeScreen>() {
-                    home_screen.set_user_id(cx, session.user_id.to_string());
+                    // The epoch of the client that was just installed:
+                    // `install_client` bumps it immediately before this
+                    // action is posted, and the only other bump is
+                    // `shutdown_client`, whose own `NotLoggedIn` is
+                    // queued behind this action and resets the screen.
+                    // So reading it here names this login, not a later
+                    // one. From now on the screen drops any tagged
+                    // payload belonging to another epoch.
+                    home_screen.set_session(
+                        cx,
+                        matrix_worker::current_session_epoch(),
+                        session.user_id.to_string(),
+                    );
                 }
             }
             if action.downcast_ref::<NotLoggedIn>().is_some() {
@@ -200,6 +279,9 @@ impl App {
     /// equivalent "just mounted" moment to hook for it -- this is that
     /// moment instead.
     fn show_home_screen(&mut self, cx: &mut Cx) {
+        self.ui
+            .widget(id!(main_window.body.offline_screen))
+            .set_visible(cx, false);
         self.ui
             .widget(id!(main_window.body.login_screen))
             .set_visible(cx, false);
@@ -227,6 +309,9 @@ impl App {
     /// a belt-and-suspenders duplicate of it.
     fn show_login_screen(&mut self, cx: &mut Cx) {
         self.ui
+            .widget(id!(main_window.body.offline_screen))
+            .set_visible(cx, false);
+        self.ui
             .widget(id!(main_window.body.login_screen))
             .set_visible(cx, true);
         let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
@@ -235,6 +320,32 @@ impl App {
             home_screen.reset(cx);
         }
         self.subscribed = false;
+        self.ui.redraw(cx);
+    }
+
+    /// Only reachable before any login, so no other screen is showing.
+    fn show_offline_screen(&mut self, cx: &mut Cx, error: &str) {
+        self.ui
+            .label(id!(main_window.body.offline_screen.offline_error))
+            .set_text(cx, error);
+        self.set_retrying(cx, false);
+        self.ui
+            .widget(id!(main_window.body.offline_screen))
+            .set_visible(cx, true);
+        self.ui.redraw(cx);
+    }
+
+    /// Keeps a second restore from being queued behind a running one, and
+    /// the login form from being opened while its outcome is unknown.
+    fn set_retrying(&mut self, cx: &mut Cx, retrying: bool) {
+        let button = self
+            .ui
+            .button(id!(main_window.body.offline_screen.retry_button));
+        button.set_enabled(cx, !retrying);
+        button.set_text(cx, if retrying { "Connecting..." } else { "Retry" });
+        self.ui
+            .button(id!(main_window.body.offline_screen.sign_in_button))
+            .set_enabled(cx, !retrying);
         self.ui.redraw(cx);
     }
 }

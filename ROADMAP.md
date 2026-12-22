@@ -38,7 +38,7 @@ with its own roadmap**, not a milestone in this one.
 ## Current state — backend verified 2026-11-09 (+ fixes through
 2026-11-12); UI section rewritten 2026-12-09 for the Makepad port
 
-**Backend** (`crates/matrix-client`, `matrix-sdk`/`matrix-sdk-ui` 0.19.1):
+**Backend** (`crates/matrix-client`, `matrix-sdk`/`matrix-sdk-ui` 0.20.1):
 - Login (username/password, bare server name or full URL) and session
   restore (the session file is persisted by the UI crate).
 - Sync via `SyncService`.
@@ -292,11 +292,11 @@ top.
   The "visibly marked, not fake" half resolved itself differently than
   written: by the end of the milestone no tab is pending at all, so the
   `RailTabPending` template was removed rather than kept.
-  Known rough edge, not a blocker: `SpaceRoomsAction` carries no space
+  Known rough edge, since fixed: `SpaceRoomsAction` carried no space
   id, so leaving a space and entering another before the first fetch
-  answers can briefly show the previous space's rooms under the new
-  title. Tagging the response is worker-side work, left for 0.6.0's
-  space items.
+  answered could briefly show the previous space's rooms under the new
+  title. **Tagged 2026-12-16** with the space id and the session epoch;
+  the UI drops any answer that matches neither.
 - [x] Member list drawer.
   **Built and verified 2026-12-09.** The fourth pane renders at
   `MEMBERS_WIDTH` as a `PortalList`, split into "Admins"
@@ -425,6 +425,12 @@ credentials aren't lying around in plaintext.
   `matrix_auth().logout()` — "logout" only deletes local files, so the
   token stays valid on the server indefinitely. Framework-independent;
   lives in `crates/matrix-client`.
+  **In the code since 2026-12-13, bounded 2026-12-22:** the worker calls
+  `MatrixClient::logout()` after shutting its subscriptions down, waits
+  at most 10 seconds, and clears local files either way. Covered by
+  `worker_session_lifecycle` (accepted, refused and failing server). Left
+  open for the acceptance itself: nobody has checked the device list in
+  another client.
 - [ ] Access-token refresh actually works.
   **Acceptance:** a session whose access token has expired is refreshed
   without bouncing the user back to the login screen. Found 2026-12-09:
@@ -432,6 +438,15 @@ credentials aren't lying around in plaintext.
   builder never calls `handle_refresh_tokens()` and login never
   requests a refresh token, so the plumbed field is dead weight and an
   expired token wipes the store instead.
+  **Mostly done — the 2026-12-09 text above is stale, re-read
+  2026-12-12.** `build_client` now calls `.handle_refresh_tokens()`
+  (`client.rs:40`) and login calls `.request_refresh_token()`
+  (`client.rs:65`), each with a named regression test. So the SDK does
+  refresh and retry in-process.
+  **Persistence is wired too (since 2026-12-13):** `start_session_writer`
+  saves every rotation, and `worker_session_lifecycle` restarts the
+  worker on rotated tokens. Left open for the acceptance itself: not yet
+  seen against a real server that expires tokens.
 - [ ] Session list and remote sign-out.
   **Acceptance:** other sessions of the account are listed; signing one
   out in this app logs it out in the other client.
@@ -672,8 +687,15 @@ half of the mockup.
 
 ### Already built
 
-*As the audit found it on 2026-12-10, before that day's three passes —
-see "Closed since the audit" below for what has landed since.*
+*As the audit found it on 2026-12-10, before any of that day's four
+passes — see "Closed since the audit" below for what has landed since.*
+
+*This section was written in two sittings, which matters when reading
+it: the snapshot below predates all four passes, while the "Not yet
+matched" list further down was refreshed at 23:02 that evening, after
+the first three passes and before the fourth. So anything in it about
+settings being a pane swap, or the inert controls being silent, is
+stale by that fourth pass and has been corrected in place.*
 
 Rail with icon tabs, spaces as rail avatars, the account avatar opening
 settings; lobby with the room list and the DM tab; the three-pane frame;
@@ -734,10 +756,15 @@ typing row (0.5.0), Invite and Leave Room (0.6.0/0.3.0), room avatar
    `data-tip`. Nothing in the implementation has one, and 0.9.0's
    accessibility item mentions keyboard navigation only.
 
-### Closed since the audit — 2026-12-10, three passes
+### Closed since the audit — 2026-12-10, four passes
 
 The audit's "missing from the implementation" list is mostly spent.
-Done and verified on screen, with a dated report each:
+Each item below has a dated report. **The first three passes were
+verified on screen; the fourth was not** — its settings `Modal` and
+`Soon` tip are written, built and clippy-clean but have never been
+seen, because both need input that cannot be synthesised against an
+XWayland window. "Closed" below means written and built, and says so
+per item where no screenshot backs it.
 
 - **The room header and the composer** were already built by the time
   the audit was read — avatar, name, topic, five controls, attach,
@@ -752,12 +779,24 @@ Done and verified on screen, with a dated report each:
 - **The icon set is twenty Material Symbols**, Apache-2.0, replacing
   the hand-drawn set (`2026-12-10-material-symbols-icon-set.md`).
   Eleven are on screen; nine are wired to nothing yet.
+- **A fourth pass landed after this list was written**
+  (`2026-12-10-spaces-scroll-settings-modal-soon-tip.md`): the space
+  list's phantom scroll bar is gone and its height follows the window,
+  **settings is a real `Modal`** instead of a pane swap (560x330, scrim,
+  Escape/click-outside, returning to the tab it was opened over), and
+  every drawn-but-inert control raises a `Soon` tip on hover. The root
+  became `flow: Overlay` with the three panes wrapped in `panes` to
+  make that possible. Clippy clean, 47 tests pass. **The scroll-bar fix
+  and the restructured panes were seen on screen; the dialog and the
+  tip were not** — see the unverified items below.
 
 ### Not yet matched — tracked
 
 What is left of the mockup, with where it belongs. None of it is
-guesswork: each line was read off a screenshot taken beside the
-mockup.
+guesswork — but the grounds differ per line, and the difference
+matters. Most were read off a screenshot taken beside the mockup; the
+"needs a pointer" group is the opposite case, written code that no
+screenshot can reach. Each item says which it is.
 
 Needs data this client does not fetch:
 
@@ -777,45 +816,198 @@ input does not reach these XWayland windows:
       icon-button hover is written but **unverified on screen**; the
       rail and row hovers are not written.
       **Acceptance:** a human confirms each by pointing at it.
+- [ ] **The settings dialog and the `Soon` tip.** Both written in the
+      fourth pass of 2026-12-10 and **never seen** — the dialog needs a
+      click on the account avatar, the tip needs a pointer held over an
+      inert control. The dialog's *contents* were seen in an earlier
+      build that mounted them unconditionally; the `Modal` version in
+      place has not been.
+      **Acceptance:** a human opens it and hovers one inert control.
 
-Never compared, because no screenshot yet had a room open:
+Partly compared — the right half was first seen at the end of
+2026-12-10:
 
-- [ ] **The room header, timeline, composer and member drawer against
-      the mockup.** Opening a room takes a click. Everything above was
-      compared pane by pane; this half has not been.
+- [x] **The room header and timeline.** Seen against the mockup with a
+      room the owner had opened: avatar, name, five controls, sender
+      colours, right-aligned timestamps and the day separator all draw
+      correctly.
+- [ ] **Per-sender avatars in the timeline.** The mockup puts a circle
+      beside each message group; the timeline has none. Nothing blocks
+      it — the same `theme::initials()` + `avatar_color()` the member
+      drawer already uses. **This is the next obvious piece of work**
+      (`reports/2026-12-10-handoff.md`).
+- [ ] **The composer and member drawer against the mockup.** Not
+      compared even in that screenshot.
 
 Still true from the original audit:
 
-- [ ] **No popouts or modals exist.** The mockup specifies five
-      (create-space, room overflow, pins, and the settings / search /
-      feedback / topic overlays). Only the topic dialog has an
-      equivalent, and settings is a pane swap rather than a modal.
+- [ ] **Four of the mockup's five popouts are missing.** It specifies
+      create-space, room overflow, pins, and the settings / search /
+      feedback / topic overlays. Settings became a real `Modal` in the
+      fourth pass of 2026-12-10 and the topic dialog has an equivalent;
+      the rest do not exist.
 - [ ] **Nine icons are wired to nothing** (`check`, `chevron-down`,
       `chevron-right`, `dots`, `link`, `lock`, `phone`, `pin`, `x`)
       and have never been drawn. They parse without error, which is
       weaker than having seen them.
 - [ ] **Five rail controls are inert on purpose** — Explore, Add
       Space, feedback, search, inbox. Faint icon, arrow cursor, no
-      handler, because none of their surfaces exist. Each becomes
+      action behind them, because none of their surfaces exist. Each becomes
       live with the surface it opens; three of them (feedback, global
       search, inbox) have no milestone at all — see the list above.
+      Since the fourth pass of 2026-12-10 they are no longer silent:
+      these five, four room-header controls, the composer's attach and
+      three dialog sections raise a `Soon` tip on hover (unverified on
+      screen — see the hover items above).
 
 ## Known open, unscheduled
+
+### Reported on screen by the owner — 2026-12-16
+
+Full write-up: `reports/2026-12-16-pane-and-scrollbar-defects.md`.
+Three of the four are fixed; the fourth is narrowed, not closed.
+
+- ~~**Closing the member list leaves its column behind.**~~ **Fixed:**
+  `pane_layout` now takes the drawer's visibility, not just whether it
+  would dock, so the hidden drawer's column and separator go to the
+  timeline.
+- ~~**A scroll bar appears on lists with nothing to scroll**, as a
+  half-length "stub" bar.~~ **Fixed:** one rule for all four lists,
+  driven by `PortalList::further_items_bellow_exist()`. The cause is
+  the widget's `view_window = visible_items.max(4) - 3` heuristic,
+  which makes a two-item list believe it shows half its contents --
+  previously patched for the rail's space list only.
+- ~~**Short lists can be dragged up into empty space.**~~ **Fixed:**
+  `max_pull_down: 0.0` on all four lists.
+- [ ] **The timeline's scrolling jumps instead of moving smoothly.**
+  Narrowed, not closed. The pull-down rubber band was one cause and is
+  gone; the remaining suspects are flick-scroll momentum
+  (`flick_scroll_*`) and `auto_tail: true` re-sticking to the bottom
+  when a new snapshot lands. Needs a room with real history and a
+  human hand — it cannot be reproduced without clicks.
+
 
 Found while working, too small or too unclear to be milestone items;
 recorded here so they aren't rediscovered.
 
-- **An unreachable homeserver at startup leaves a blank window.**
-  Found 2026-12-10 while `voidfun.net` was refusing connections
-  (`ConnectionReset` on `.well-known`). The restore fails, the session
-  is correctly *kept* — that is the 2026-12-10 fix working — but the
-  login screen is only shown on a `NotLoggedIn` action, which this
-  path never emits. So neither screen is mounted and the window stays
-  empty with no message, indefinitely. The app is not wedged: it
-  simply has no offline state. Needs one: a retry, or the login
-  screen with an explanation, or a banner over the last known data.
-  Not a regression from the session fix so much as a case it
-  uncovered.
+### From the joint audit with Codex — 2026-12-12
+
+Full write-up, with the trigger and the confidence of each, in
+`reports/2026-12-12-joint-audit-with-codex.md`. First review of this
+project by a second model; eight findings stand, one of its seven was
+refuted, and one it missed was found while refuting it.
+
+**Four of them closed 2026-12-16** — findings 3, 4, 6 and the
+unlisted `SpaceRoomsAction` instance — by the identity-tag pass in
+`reports/2026-12-16-border-tags-and-per-room-drafts.md`, which
+implements `docs/tasks-2026-12-13-border-tags.md` and
+`docs/tasks-2026-12-12-per-room-drafts.md`. The border rule is now in
+the code: a worker→UI payload whose meaning depends on the open room or
+the logged-in account carries a `SESSION_EPOCH` and the room/space it
+answers for, and the UI drops anything that does not match. Still open
+from the audit: the cancelled subscription's initial snapshot, the
+`expect` on the data directory, and the silently swallowed send.
+
+**Two of its findings were already scheduled work, not discoveries:**
+the unpersisted token rotation and the unrevoked logout are the two
+0.2.0 `security` items above, open since 2026-12-09. What the audit
+actually bought there was that both items' text had gone stale — the
+client-crate half of each is now written and tested, and only the
+worker's call is missing — so both have been corrected in place rather
+than duplicated here. The findings that are genuinely new:
+
+- ~~**A draft is sent to the wrong room.**~~ **Fixed 2026-12-16.**
+  One draft per room, held in memory, restored on reopen, dropped on
+  logout; `SendTextAction` now carries the room, the body it sent and a
+  monotonic send id, so an answer clears the composer only when it is
+  the room's newest send and the text is still exactly what went out.
+  Eight unit tests on the extracted `Drafts` type. The original finding
+  follows, for the record. Deterministic, no race.
+  `message_input`'s text is cleared only on a successful send
+  (`home_screen.rs:3343`) and on logout (`home_screen.rs:2804`);
+  `open_room` changes the composer's *placeholder* but never its text,
+  and the send guard (`home_screen.rs:3300`) only asks whether *some*
+  room is open. Type a draft in A, click B, press Enter — it goes to B.
+  Not clearing until the send succeeds is correct and matches the Dart
+  original; what is missing is a decision about the draft when the room
+  changes under it.
+  **Decided 2026-12-12, spec written, not yet implemented:**
+  `docs/tasks-2026-12-12-per-room-drafts.md`. One draft per room, kept
+  in memory, restored when the room is reopened, dropped on logout
+  (which is what makes it per-account). Clearing the composer on a
+  switch was rejected by the owner: it removes the misdelivery risk by
+  destroying what the user typed, and sending to the wrong people is
+  worse than losing text — but losing it is not acceptable either.
+  The spec also tags `SendTextAction` with the room, the body and a
+  monotonic send id, because a fix confined to `open_room` still wipes
+  the wrong draft when a send is in flight across a room switch, and
+  body-matching alone cannot tell two identical sends apart.
+- ~~**A stale timeline can render under a newly opened room's
+  header.**~~ **Fixed 2026-12-16.** `TIMELINE_MESSAGES_QUEUE` carries
+  `TimelineSnapshot { epoch, room_id, generation, messages }` and
+  `set_messages` checks epoch, then room, then generation — in that
+  order, because `accept_generation` mutates shared state. The stale
+  snapshot for a *reopened* room (A → B → A) still passes and is
+  documented in place as accepted. Original finding:
+  `accept_generation` (`home_screen.rs:2093`) accepts `>=` for a
+  documented and sound reason, but the optimistic room switch leaves
+  `last_seen_generation` at the previous room's value, so a snapshot
+  still carrying A's generation is accepted after the click to B.
+  Cosmetic and self-correcting, same family as the spaces flicker
+  below. The remedy already exists as a pattern: tag the snapshot with
+  its `room_id` the way `RoomMembersAction` does.
+- ~~**A send can be swallowed silently.**~~ **Fixed 2026-12-16.**
+  `MatrixRequest::SendText` now carries the room the UI meant, the
+  worker checks it against its own `OPEN_ROOM`, and a mismatch or a
+  missing open room posts `SendTextAction::Failed` instead of
+  `continue`. That also closes a wider hole the finding did not name:
+  when the two disagreed, the message used to be sent to whatever the
+  worker had open. The text stays in the composer either way.
+- ~~**A display name is applied without checking which account asked
+  for it.**~~ **Fixed 2026-12-16** — `AccountAction::DisplayName` now
+  carries the session epoch and the panel drops a mismatch. Original: `AccountAction::DisplayName` (`matrix_worker.rs:420`)
+  carries only the name; `home_screen.rs:3310` applies it
+  unconditionally. Same missing tag, same remedy.
+- ~~**A cancelled subscription still pushes its initial snapshot**~~
+  **Fixed 2026-12-16.** The three subscription queues carry
+  `Tagged { epoch, value }` and the UI drops a snapshot from another
+  login; a `cancel.is_cancelled()` check before the push narrows the
+  window but is explicitly not the invariant. **Verified on screen
+  2026-12-16**: the owner logged in and the lobby rendered two rooms,
+  two spaces and one DM, so the filter — which sits in front of every
+  room-list snapshot — is not eating anything.
+  Original finding:
+  (`matrix_worker.rs:887` and the two alongside it): the `select!`
+  against `cancel` guards only later updates. Whether the previous
+  account's rooms ever become visible depends on whether the UI drains
+  the queue before or after `reset()` — unverified.
+- ~~**`matrix_worker.rs:69` resolves the data directory with
+  `expect`.**~~ **Fixed 2026-12-16** — it falls back to a temporary
+  directory with a loud warning instead of panicking before the login
+  UI appears. Still unverified as *reachable*, and now unverifiable
+  from here: `directories` reads the passwd database on Linux, so
+  removing `HOME`/`XDG_DATA_HOME` does not produce the `None` the
+  fallback guards. The fallback itself is tested; the three lines of
+  wiring around it have never executed.
+- **The client crate's API is ahead of its only consumer, and nothing
+  catches it.** An unused `pub fn` in a library crate is not dead code
+  to rustc, so a function can carry a doc comment explaining why the
+  caller must use it and have no caller. Both 0.2.0 items below are
+  this. Worth re-running the sweep (every `pub fn` in `matrix-client`
+  with no live caller in `matrix-ui`) after any change to that surface
+  — and excluding `.bak` files, which made one of them look called.
+
+- ~~**An unreachable homeserver at startup leaves a blank window.**~~
+  Fixed 2026-12-22. Found 2026-12-10: the restore failed, the session
+  was correctly *kept*, but no screen was ever mounted. The worker now
+  posts `RestoreFailed` (also when the restore takes over 30s or the data
+  directory cannot be made private), and `App` shows an offline screen
+  with the error and a Retry button that re-runs the saved-session
+  restore. `session.json` and the store are left in place.
+  "Sign in again" on the same screen opens the login form, for the
+  failures a retry cannot cure: a server gone for good, a damaged store,
+  a session saved for an `http://` LAN server, which is now refused. The
+  old session is only set aside until the new login succeeds.
 - **Two `404 M_NOT_FOUND` errors on every startup**, logged by
   `matrix_sdk::http_client` right after the initial room snapshot.
   Harmless so far — sync, the room list and the timeline all work — but

@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::client::MatrixClient;
 use crate::error::ClientError;
+use crate::member::safe_display_name;
 
 /// A single timeline message, flattened for serialization.
 ///
@@ -27,7 +28,8 @@ pub struct TimelineMessage {
     /// The sending user's ID.
     pub sender: String,
     /// The sender's display name, if the room membership state made it
-    /// available through the timeline item's own profile. `None` simply
+    /// available through the timeline item's own profile, already passed
+    /// through [`safe_display_name`]. `None` simply
     /// means the SDK did not supply one; the UI falls back to the localpart
     /// of [`sender`] instead of issuing a separate profile request.
     pub sender_display_name: Option<String>,
@@ -164,7 +166,13 @@ fn as_timeline_message(item: &matrix_sdk_ui::timeline::TimelineItem) -> Option<T
         _ => return None,
     };
     let sender_display_name = match event.sender_profile() {
-        TimelineDetails::Ready(profile) => profile.display_name.clone(),
+        TimelineDetails::Ready(profile) => profile.display_name.as_deref().and_then(|name| {
+            safe_display_name(
+                name,
+                event.sender().as_str(),
+                profile.display_name_ambiguous,
+            )
+        }),
         _ => None,
     };
     Some(TimelineMessage {

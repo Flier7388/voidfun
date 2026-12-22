@@ -1,5 +1,6 @@
 /* ===== Токены — реальные значения из cinny/src/colors.css.ts (darkThemeData) и index.css ===== */
-:root {
+:root,
+html[data-theme="cinny"] {
   --bg-container: #1A1A1A;
   --bg-container-hover: #262626;
   --bg-container-active: #333333;
@@ -39,7 +40,77 @@
   --mx-uc-6: hsl(181, 100%, 60%);
   --mx-uc-7: hsl(243, 100%, 80%);
   --mx-uc-8: hsl(94, 100%, 80%);
+}
 
+html[data-theme="mint"] {
+  --bg-container: #101518;
+  --bg-container-hover: #1B2429;
+  --bg-container-active: #243338;
+  --bg-container-line: #3A474E;
+  --on-container: #E8EEF1;
+  --on-container-dim: #9CAEB7;
+  --on-container-faint: #7E929C;
+  --surface-container: #171D21;
+  --surface-container-hover: #212C32;
+  --surface-container-active: #28343A;
+  --surface-container-line: #414F57;
+  --surface-on-container: #E8EEF1;
+  --surface-variant-container: #222D33;
+  --surface-variant-line: #4A5A64;
+  --surface-variant-on-container: #E8EEF1;
+  --primary-main: #5DE4C7;
+  --primary-container: #183F39;
+  --primary-on-container: #A2F5E3;
+  --secondary-container: #2A373E;
+  --secondary-on-container: #DCE7EC;
+  --critical-main: #FF858F;
+  --critical-container: #49252C;
+  --success-main: #94DE89;
+  --mx-uc-1: #8BBFF5;
+  --mx-uc-2: #D5A1E8;
+  --mx-uc-3: #E0C879;
+  --mx-uc-4: #EF98AE;
+  --mx-uc-5: #E9B184;
+  --mx-uc-6: #8FD3A0;
+  --mx-uc-7: #AAA5F0;
+  --mx-uc-8: #BDD98B;
+}
+
+html[data-theme="graphite"] {
+  --bg-container: #161616;
+  --bg-container-hover: #232323;
+  --bg-container-active: #292929;
+  --bg-container-line: #434343;
+  --on-container: #EDEAE7;
+  --on-container-dim: #ADA6A0;
+  --on-container-faint: #938A83;
+  --surface-container: #222222;
+  --surface-container-hover: #2E2E2E;
+  --surface-container-active: #343434;
+  --surface-container-line: #4A4A4A;
+  --surface-on-container: #EDEAE7;
+  --surface-variant-container: #2E2E2E;
+  --surface-variant-line: #5E584F;
+  --surface-variant-on-container: #EDEAE7;
+  --primary-main: #FF985C;
+  --primary-container: #5A3018;
+  --primary-on-container: #FFD2B5;
+  --secondary-container: #383838;
+  --secondary-on-container: #E8E4E0;
+  --critical-main: #FF8A8A;
+  --critical-container: #4D2424;
+  --success-main: #8FD98A;
+  --mx-uc-1: #9BBDE8;
+  --mx-uc-2: #D9A6E0;
+  --mx-uc-3: #8ED6AE;
+  --mx-uc-4: #F09BB4;
+  --mx-uc-5: #CFCBA8;
+  --mx-uc-6: #84CBD4;
+  --mx-uc-7: #B0ABEF;
+  --mx-uc-8: #C3D98F;
+}
+
+:root {
   --font: 'InterVariable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 
   --rail-w: 66px;
@@ -264,7 +335,7 @@ input { font-family: inherit; }
 }
 
 .room-row:hover { background: var(--bg-container-hover); color: var(--on-container); }
-.room-row.is-active { background: var(--bg-container-active); color: var(--on-container); }
+.room-row.is-active { background: var(--primary-container); color: var(--primary-on-container); }
 
 .room-avatar {
   width: 30px;
@@ -969,4 +1040,37 @@ input { font-family: inherit; }
 
 @media (max-width: 760px) {
   .lobby { display: none; }
+}
+
+.theme-switcher {
+  position: fixed;
+  right: 16px;
+  bottom: 104px;
+  z-index: 110;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--surface-variant-container);
+  border: 1px solid var(--surface-variant-line);
+  box-shadow: 0 10px 24px rgba(0,0,0,0.45);
+}
+
+.theme-switcher__btn {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-container-dim);
+  background: transparent;
+}
+
+.theme-switcher__btn:hover {
+  background: var(--bg-container-hover);
+  color: var(--on-container);
+}
+
+.theme-switcher__btn.is-active {
+  background: var(--primary-container);
+  color: var(--primary-on-container);
 }

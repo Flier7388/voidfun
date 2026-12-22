@@ -5,40 +5,61 @@ strict, dedicated security review. The notes below are the policy that
 review will be checked against — keep this file in sync with what's
 actually true in the code, not what's aspirational.
 
-## E2EE and storage: fully delegated, not reimplemented
-No cryptography or message/session store exists in this repo. When
-`matrix-rust-sdk` integration lands, Olm/Megolm, device verification, and
-the encrypted SQLite message/crypto store are all `matrix-sdk-sqlite`'s
-responsibility, unmodified. This repo's own storage surface stays limited
-to `matrix-storage`'s media-cache retention policy
-(`crates/matrix-storage/src/retention.rs`) — never message content or key
-material.
+## E2EE and storage: delegated, not reimplemented
+There is no cryptography in this repo. Olm/Megolm, device keys and the
+SQLite message/crypto store belong to `matrix-sdk` and `matrix-sdk-sqlite`,
+used unmodified.
+
+What this repo does own is where those files live
+(`crates/matrix-ui/src/matrix_worker.rs`):
+
+- `session.json` holds the access and refresh tokens, `store/` the SDK's
+  databases. **Both are unencrypted on disk.** The only protection is the
+  data directory's mode, 0700 on Unix (set on creation, tightened at every
+  start if an older version left it wider), and the user profile's ACLs on
+  Windows. Encryption with a key from the OS keyring is an open 0.2.0 item
+  in `ROADMAP.md`; until then, anything running as the same user, and any
+  unencrypted backup, can read the keys.
+- With no application data directory, a random private temporary directory
+  is used, never a guessable name under `/tmp`.
+- If the directory cannot be created or made private (including one owned by
+  another user), nothing is written and login is refused before the password
+  is sent.
+- Logout deletes the session file and any earlier session set aside, asks the homeserver to revoke the token
+  (at most 10 seconds), then deletes the store. An offline logout therefore
+  leaves the token valid on the server until another client removes the
+  device. The login screen says so whenever the server did not confirm, and
+  names any local data that could not be deleted.
+- A logout cut short by closing the app is finished on the next start.
+- A stored session is deleted only by a logout, by the homeserver rejecting
+  it, or by a *successful* new login whose own session has been saved. The last case does not revoke the
+  replaced device's token on the server.
+
+## Transport
+`matrix-client` refuses to send a password or token over plain HTTP: the
+homeserver address is checked as typed, after `.well-known` discovery and
+after login. Only loopback is exempt, for `local-server/` and the tests.
+TLS is rustls; `openssl-sys` is banned in `deny.toml`.
+
+## What other people can put on screen
+Display names are chosen by their owners. `safe_display_name`
+(`crates/matrix-client/src/member.rs`) strips control, bidirectional and
+zero-width characters and appends the user ID when a name is shared by
+several members of the room.
+
+**Not there yet:** no device verification and no indicator of whether a
+room or message is encrypted (both 0.2.0).
+
+## Secrets in logs
+`Session`'s `Debug` redacts both tokens. Keep it hand-written: the type is
+carried inside other `Debug` types.
 
 ## `unsafe` policy
 Workspace-wide `unsafe_code = "deny"` (see root `Cargo.toml`). `matrix-core`,
 `matrix-storage`, `feedback-dto`, and `matrix-client` additionally carry
 `#![forbid(unsafe_code)]` — no exception is possible in those crates
-without editing the crate root itself. The day the `flutter_rust_bridge`
-bridge crate (`flutter/rust`, outside this workspace) is scaffolded, expect
-its FFI-facing surface to need a narrow, reviewed `#[allow(unsafe_code)]`
-with a comment justifying it — not a blanket opt-out, and not anywhere in
-the crates listed above.
-
-## Rust↔Flutter bridge: why `flutter_rust_bridge` over `matrix-sdk-ffi`/UniFFI
-Decided 2026-11-06. `matrix-sdk-ffi` (UniFFI-based, what Element X ships on
-Android/iOS) was the first candidate, since reusing upstream bindings means
-less custom glue code to audit. Rejected because its only maintained Dart
-bindgen, `uniffi-bindgen-dart` (github.com/nchapman/uniffi-bindgen-dart),
-is a single-maintainer project created March 2026 (latest release `0.2.0`,
-2026-10-15) with no confirmed production Matrix-client usage — not an
-acceptable foundation given this project's strict review bar. We instead
-write our own thin Rust wrapper (`crates/matrix-client`, directly on
-`matrix-sdk`) and bridge it with `flutter_rust_bridge` (stable, widely
-adopted). This means **we own and must audit the bridge crate's surface
-ourselves** — it is not upstream code, unlike the UniFFI path would have
-been. Keep that crate (`flutter/rust`/`app_bridge`) thin and mechanical for
-exactly this reason: the thinner it is, the less of it there is to get
-wrong.
+without editing the crate root itself. `matrix-ui` has no exceptions today; if
+one becomes necessary it must be narrow, per-item and commented.
 
 ## Dependency supply chain
 `cargo deny check` (licenses/bans/sources/advisories) and `cargo audit`
@@ -47,36 +68,24 @@ both run in CI (`.github/workflows/ci.yml`) against the committed
 (`sources.allow-git = []`) and denies unpinned wildcard version
 requirements (`bans.wildcards = "deny"`) — the moment either of those needs
 to change for a real reason, that change must come with a comment in
-`deny.toml` explaining exactly why, the same way the two exceptions below
+`deny.toml` explaining exactly why, the same way the exceptions below
 are documented.
 
-Adding `matrix-sdk` 0.19.1 (`crates/matrix-client`) introduced three
-transitive, upstream-only exceptions, verified via `cargo deny check`'s own
-dependency trace — none is a dependency we chose:
-- **License**: `xxhash-rust` (BSL-1.0, via `growable-bloom-filter` via
-  `matrix-sdk-base`) — added to `licenses.allow` (2026-11-06).
-- **Advisory**: `RUSTSEC-2026-0319` (`anymap2` unmaintained, pulled
-  directly by `matrix-sdk`, no safe upgrade available) — added to
-  `advisories.ignore` (2026-11-06).
-- **Advisory**: `RUSTSEC-2026-0459` / CVE-2026-119375 (uninitialized
-  page-cache memory disclosure in SQLite versions bundled by
-  `libsqlite3-sys` <0.39.0, requiring a DB + sibling `-wal` pair with
-  mismatched page sizes). Pulled in by switching `matrix-sdk`'s sqlite
-  feature from `sqlite` (links the system lib) to `bundled-sqlite`
-  (compiles SQLite from source) — needed because Windows has no system
-  `sqlite3.lib` to link against (`flutter build windows` failed with
-  `LNK1181` otherwise). `matrix-sdk-sqlite` 0.19.1 hard-pins
-  `rusqlite = "0.40.2"`, which bundles the vulnerable `libsqlite3-sys`
-  0.38.2; no upgrade is possible without an upstream bump. Added to
-  `advisories.ignore` (2026-11-10) — the exposure is low for this app
-  specifically, since the only sqlite files it ever opens are its own
-  local `matrix-sdk-sqlite` store at a fixed, user-owned path, never an
-  externally supplied/untrusted DB+WAL pair (the advisory's actual
-  attack vector).
+`matrix-sdk` **0.20.1 is a security floor** (2026-12-22): 0.19.1 carries
+RUSTSEC-2026-0699 to 0704, among them messages sent unencrypted in a newly
+created encrypted room and forged verification. The same upgrade closed the
+earlier `libsqlite3-sys` exception (RUSTSEC-2026-0459).
 
-Re-verify all three on every `matrix-sdk` version bump.
+Exceptions in force, all transitive or without a fixed version:
+- **License**: `xxhash-rust` (BSL-1.0, via `matrix-sdk-base`).
+- **Advisories**, "unmaintained" only, no vulnerability: `chrono`
+  (RUSTSEC-2026-0543), `fxhash` (RUSTSEC-2025-0057) and `ttf-parser`
+  (RUSTSEC-2026-0192), the last two via Makepad.
 
-## Matrix-sdk / server compatibility (forward-looking, not yet integrated)
+Re-verify them on every `matrix-sdk` or Makepad version bump. CI actions
+are pinned to version tags, not commit hashes.
+
+## Matrix-sdk / server compatibility 
 See `docs/ARCHITECTURE.md`'s matching section — the compatibility checks
 listed there (sliding sync/MSC support, `matrix-sdk-sqlite` schema
 forward-compatibility, E2EE device-verification flows) are security-

@@ -61,3 +61,8 @@ tracing = { workspace = true }
 # library crates must never install one, or an embedder loses control of
 # its own logging. This workspace's libraries only ever *emit*.
 tracing-subscriber = { workspace = true }
+
+tempfile = "3"
+
+[dev-dependencies]
+wiremock = "0.6"

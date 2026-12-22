@@ -48,8 +48,8 @@ This repo's layout, going forward:
   Matrix message to a specific user" report feature described for this
   project — revisit its shape once that feature is actually scoped.
   `#![forbid(unsafe_code)]`.
-- `matrix-client` — pure-Rust client logic on `matrix-sdk` 0.19.1 (the same
-  release `matrix-sdk-ffi` is built from) plus `matrix-sdk-ui` 0.19.1 (same
+- `matrix-client` — pure-Rust client logic on `matrix-sdk` 0.20.1 (the same
+  release `matrix-sdk-ffi` is built from) plus `matrix-sdk-ui` 0.20.1 (same
   release line) for `SyncService`/`RoomListService`/`Timeline` — the same
   stack Element X runs on top of `matrix-sdk`, chosen over hand-rolling
   sliding sync for the same "prefer upstream-maintained, battle-tested

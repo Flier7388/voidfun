@@ -55,82 +55,377 @@ pub use matrix_client::{
     SpaceSummary, TimelineMessage,
 };
 
-/// Replaces Dart's `sqliteStorePath()` (`session_store.dart`) -- the
-/// directory handed to `MatrixClient::login`/`restore` as `store_path`.
-/// `path_provider`'s `getApplicationSupportDirectory()` has no Rust
-/// equivalent in this crate list yet; `directories::ProjectDirs` is the
-/// same idea (an OS-appropriate app-data directory), not yet wired to
-/// anything Robius-specific the way Robrix's own `app_data_dir()`
-/// (`lib.rs`, via `robius_directories`) is -- fine for this sketch,
-/// worth revisiting once Robius's own platform abstractions are pulled
-/// in for other reasons (window chrome, etc.).
-fn app_data_dir() -> std::path::PathBuf {
-    directories::ProjectDirs::from("", "", "matrix-client")
-        .expect("no home directory found for this OS user")
-        .data_dir()
-        .to_owned()
+/// Where the app keeps its session file and `matrix-sdk-sqlite` store.
+///
+/// Only a location: anything about to *write* there goes through
+/// [`private_data_dir`]. Used directly just for deleting, which has to
+/// work even when the directory cannot be made private.
+///
+/// Never panics. It used to `expect`, which killed the worker before the
+/// login screen could appear on any account with no discoverable home
+/// directory -- a restricted Windows service account is the plausible
+/// case (2026-12-12 audit, finding 7). A temporary directory is a poor
+/// home for a session, so the fallback says so loudly; it is still
+/// better than an app that cannot start.
+fn app_data_dir() -> std::io::Result<std::path::PathBuf> {
+    match directories::ProjectDirs::from("", "", "matrix-client") {
+        Some(dirs) => Ok(dirs.data_dir().to_owned()),
+        None => {
+            let fallback = fallback_data_dir()?;
+            tracing::warn!(
+                path = %fallback.display(),
+                "no application data directory for this user; falling back to a temporary one \
+                 -- the saved session will not survive a restart"
+            );
+            Ok(fallback)
+        }
+    }
 }
 
-pub fn sqlite_store_path() -> String {
-    let dir = app_data_dir().join("store");
-    std::fs::create_dir_all(&dir).ok();
-    dir.to_string_lossy().into_owned()
+/// Where `app_data_dir` goes when the OS can name no application data
+/// directory for this user.
+///
+/// Separate from its only caller because that branch cannot be reached
+/// from a test on Linux: `directories` falls back to the passwd
+/// database, so unsetting `HOME` and `XDG_DATA_HOME` still yields a real
+/// directory. The branch it guards against is a restricted Windows
+/// service account, which this machine cannot produce either. So the
+/// property tested here is this function's, and the `None` arm above is
+/// three lines of wiring that have never executed anywhere.
+///
+/// Randomly named and private (mode 0700), one per process: a guessable name in the shared temporary directory could be
+/// created in advance by another local user, who would then own the
+/// directory the access token and the E2EE keys are written to. For the
+/// same reason there is no second choice when creating it fails.
+fn fallback_data_dir() -> std::io::Result<std::path::PathBuf> {
+    static DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+    let mut dir = DIR.lock().unwrap();
+    if let Some(dir) = dir.as_ref() {
+        return Ok(dir.clone());
+    }
+    let created = private_temp_dir(&std::env::temp_dir())?;
+    *dir = Some(created.clone());
+    Ok(created)
 }
 
-fn session_file_path() -> std::path::PathBuf {
-    app_data_dir().join("session.json")
+fn private_temp_dir(parent: &Path) -> std::io::Result<std::path::PathBuf> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("matrix-client-");
+    // Unlike its files, `tempfile`'s directories follow the umask.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    Ok(builder.tempdir_in(parent)?.keep())
+}
+
+/// Creates `dir` readable by this user only, and tightens it if an earlier
+/// version already created it with the default (world-readable) mode.
+///
+/// It holds the access token and an unencrypted SQLite store with the E2EE
+/// keys, so on a shared machine the default mode hands both to every other
+/// local account. On Windows the per-user profile ACLs already do this.
+///
+/// An error means the directory must not be used. The mode is set even
+/// when it already looks right, because only the owner may do that: it
+/// fails on a directory that belongs to somebody else. It is then read
+/// back, since some filesystems accept the call and ignore it.
+fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the data directory cannot be made private to this user",
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)
+}
+
+/// The data directory, guaranteed private, or an error -- in which case no
+/// token or key may be written and no login attempted.
+fn private_data_dir() -> std::io::Result<std::path::PathBuf> {
+    let dir = app_data_dir()?;
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
+fn storage_failure(error: &std::io::Error) -> LoginAction {
+    tracing::error!(%error, "could not prepare private local storage");
+    LoginAction::Failure(format!(
+        "Could not prepare private local storage, so logging in is not safe. ({error})"
+    ))
 }
 
 /// Replaces Dart's `saveSession()`. Overwrites any previously-saved
 /// session, same as the original.
-async fn save_session(session: &Session) -> std::io::Result<()> {
-    let path = session_file_path();
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-    let json = serde_json::to_vec(session).expect("Session always serializes");
-    tokio::fs::write(path, json).await
+async fn save_session(dir: &Path, session: &Session) -> std::io::Result<()> {
+    use std::io::Write;
+    let json = serde_json::to_vec(session)?;
+    let dir = dir.to_owned();
+    tokio::task::spawn_blocking(move || {
+        ensure_private_dir(&dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+        file.write_all(&json)?;
+        file.as_file().sync_all()?;
+        file.persist(dir.join("session.json"))?;
+        // Callers delete the replaced session on the strength of this
+        // `Ok`, so the rename itself has to survive a power cut too.
+        #[cfg(unix)]
+        std::fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    })
+    .await?
 }
 
 /// Replaces Dart's `loadSession()`. `None` for "no saved session" and
 /// for "saved session exists but didn't parse" alike -- a corrupt file
 /// shouldn't block startup, same as the original's reasoning.
-async fn load_session() -> Option<Session> {
-    let bytes = tokio::fs::read(session_file_path()).await.ok()?;
+async fn load_session(dir: &Path) -> Option<Session> {
+    let bytes = tokio::fs::read(dir.join("session.json")).await.ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// Replaces Dart's `clearSession()`: deletes the saved session file and
-/// wipes the `matrix-sdk-sqlite` store directory. Both `sqlite_store_path`
-/// and `session_file_path` are fixed paths regardless of which account
+/// wipes the `matrix-sdk-sqlite` store directory. Both
+/// are fixed paths regardless of which account
 /// logs in next, so leaving the store behind poisons every later login
 /// attempt (same account *or* a different one) with matrix-sdk's "account
 /// in the store doesn't match the account in the constructor" guard --
 /// see `session_store.dart`'s doc comment on `clearSession` for the full
 /// story, including the real Windows repro that motivated it.
-async fn clear_session() {
-    let _ = tokio::fs::remove_file(session_file_path()).await;
-    let store = sqlite_store_path();
-    // Same Windows-only race `clearSession()` retries around: a
-    // just-dropped `MatrixClient`'s background tasks (e.g.
-    // `matrix-sdk-ui`'s `SpaceService`) can still hold a SQLite file
-    // handle open for a brief window after the `Arc<MatrixClient>` in
-    // `CLIENT` reaches a refcount of zero -- a delete attempted in that
-    // window can leave a *partially* deleted, corrupted store that then
-    // hangs on the next open attempt. Retrying with backoff rides out the
-    // transient lock instead of corrupting the store.
-    for attempt in 0..5u32 {
-        match tokio::fs::remove_dir_all(&store).await {
-            Ok(()) => return,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(_) if attempt < 4 => {
-                tokio::time::sleep(std::time::Duration::from_millis(200 * (attempt as u64 + 1)))
-                    .await;
+///
+/// Also removes a session set aside by [`set_aside_session`]: after a
+/// logout or an auth rejection no copy of the token or keys may remain.
+///
+/// An error (the first one, naming its path) means some of it is still on
+/// disk, and the user must not be told otherwise.
+async fn clear_session() -> std::io::Result<()> {
+    clear_session_in(&app_data_dir()?).await
+}
+
+async fn clear_session_in(dir: &Path) -> std::io::Result<()> {
+    let mut result = forget_session(dir).await;
+    for name in ["store", PREVIOUS_STORE] {
+        let removed = remove_named(dir, name).await;
+        result = result.and(removed);
+    }
+    result
+}
+
+/// Deletes both session files, so that no later start can log in again.
+///
+/// The set-aside one goes first: with the current one gone and that one
+/// still there, the next start would bring back the earlier account. This
+/// way round, stopping in between leaves the user simply still logged in.
+async fn forget_session(dir: &Path) -> std::io::Result<()> {
+    let mut result = Ok(());
+    for name in [PREVIOUS_SESSION, "session.json"] {
+        let mut removed = remove_named(dir, name).await;
+        // A file that cannot be unlinked can often still be emptied, and
+        // an empty one holds no token and restores nothing.
+        if removed.is_err() && tokio::fs::write(dir.join(name), "").await.is_ok() {
+            removed = Ok(());
+        }
+        result = result.and(removed);
+    }
+    result
+}
+
+async fn remove_named(dir: &Path, name: &str) -> std::io::Result<()> {
+    let path = dir.join(name);
+    remove_path(&path).await.map_err(|error| {
+        tracing::error!(%error, name, "could not delete local session data");
+        std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    })
+}
+
+/// Completes a logout that was cut short after [`forget_session`]: a store
+/// with no session file, current or set aside, belongs to nobody. An
+/// unreadable but non-empty session file is left alone with its store.
+async fn finish_interrupted_logout(dir: &Path) -> std::io::Result<()> {
+    for name in ["session.json", PREVIOUS_SESSION] {
+        match tokio::fs::metadata(dir.join(name)).await {
+            Ok(file) if file.is_file() && file.len() == 0 => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Ok(()),
+        }
+    }
+    clear_session_in(dir).await
+}
+
+/// What the user has to be told after a logout, or `None` when the server
+/// confirmed it and nothing is left on this device.
+fn logout_warning(revoked: bool, cleared: &std::io::Result<()>) -> Option<String> {
+    let mut parts = Vec::new();
+    if !revoked {
+        parts.push(
+            "The homeserver did not confirm the logout, so this session may still be active \
+             there. Remove this device from another Matrix client."
+                .to_owned(),
+        );
+    }
+    if let Err(error) = cleared {
+        parts.push(leftover_warning(error));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn leftover_warning(error: &std::io::Error) -> String {
+    format!(
+        "Some saved session data could not be deleted and is still on this device. \
+         Delete it by hand. ({error})"
+    )
+}
+
+/// Ends the current session here and on the homeserver. Returns what went
+/// wrong, for the user.
+async fn log_out() -> Option<String> {
+    if let Some(client) = current_client() {
+        client.stop_sync().await;
+    }
+    // Mirrors the room-switch race's own fix (see `open_room`'s doc
+    // comments): invalidate whatever room is open so its subscriber tasks
+    // stop touching the queues below a screen that's about to disappear.
+    ROOM_GENERATION.fetch_add(1, Ordering::SeqCst);
+    close_open_room();
+    // With no client there is no token to revoke.
+    let mut revoked = true;
+    // All worker requests run serially. Only the joined client
+    // subscriptions can have held another Arc at this point.
+    if let Some(client) = shutdown_client().await {
+        // The writer has been joined, so nothing recreates the file.
+        // Deleting before the network call means that quitting while the
+        // server is slow cannot bring any session back on the next start.
+        // A failure is reported by `clear_session`, which tries again.
+        if let Ok(dir) = app_data_dir() {
+            let _ = forget_session(&dir).await;
+        }
+        revoked = match Arc::try_unwrap(client) {
+            Ok(client) => match tokio::time::timeout(LOGOUT_TIMEOUT, client.logout()).await {
+                Ok(Ok(())) => true,
+                Ok(Err(error)) => {
+                    tracing::warn!(
+                        auth_rejection = error.is_auth_rejection(),
+                        "homeserver logout failed; clearing local session"
+                    );
+                    false
+                }
+                Err(_) => {
+                    tracing::warn!("homeserver logout timed out; clearing local session");
+                    false
+                }
+            },
+            Err(_) => {
+                tracing::error!("client still shared after subscription shutdown");
+                false
             }
-            Err(_) => return,
+        };
+    }
+    logout_warning(revoked, &clear_session().await)
+}
+
+const PREVIOUS_SESSION: &str = "session.json.previous";
+const PREVIOUS_STORE: &str = "store.previous";
+
+/// Runs a filesystem operation, treating "not found" as success and
+/// retrying the rest with backoff.
+///
+/// Same Windows-only race `clearSession()` retries around: a just-dropped
+/// `MatrixClient`'s background tasks (e.g. `matrix-sdk-ui`'s
+/// `SpaceService`) can still hold a SQLite file handle open for a brief
+/// window after the last `Arc<MatrixClient>` is gone -- a delete attempted
+/// in that window can leave a *partially* deleted, corrupted store that
+/// then hangs on the next open attempt.
+async fn retry_fs<F>(mut operation: impl FnMut() -> F) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = std::io::Result<()>>,
+{
+    let mut attempt = 0u64;
+    loop {
+        match operation().await {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempt == 4 => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(200 * attempt)).await;
+            }
         }
     }
 }
+
+/// Deletes a file or a whole directory; a missing one is fine.
+async fn remove_path(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        retry_fs(|| tokio::fs::remove_dir_all(path)).await
+    } else {
+        retry_fs(|| tokio::fs::remove_file(path)).await
+    }
+}
+
+/// Clears the way for a password login without destroying what is there.
+///
+/// A login mints a new device and needs an empty store, but a saved
+/// session can still be alive at this point: a restore that failed on a
+/// network error keeps it on purpose. Deleting it up front meant one
+/// mistyped password lost that session and its E2EE keys for good. So it
+/// is moved aside, then brought back by [`recover_previous_session`] if
+/// the login fails, or dropped by [`discard_previous_session`].
+///
+/// The session file moves first and returns last, so "there is a previous
+/// session file and no current one" always means "not finished", and the
+/// next startup can complete the recovery after a crash at any point.
+async fn set_aside_session(dir: &Path) -> std::io::Result<()> {
+    // An earlier recovery may have failed half-way, with `store` already
+    // or still the old one. Finish it before anything below deletes it.
+    recover_previous_session(dir).await?;
+    let session = dir.join("session.json");
+    let store = dir.join("store");
+    if !session.exists() {
+        // A store without a session belongs to no usable device.
+        return remove_path(&store).await;
+    }
+    discard_previous_session(dir).await?;
+    let previous_session = dir.join(PREVIOUS_SESSION);
+    let previous_store = dir.join(PREVIOUS_STORE);
+    retry_fs(|| tokio::fs::rename(&session, &previous_session)).await?;
+    retry_fs(|| tokio::fs::rename(&store, &previous_store)).await
+}
+
+/// Puts a set-aside session back, replacing whatever a failed login left.
+/// Does nothing when a current session exists or none was set aside.
+async fn recover_previous_session(dir: &Path) -> std::io::Result<()> {
+    let session = dir.join("session.json");
+    let previous_session = dir.join(PREVIOUS_SESSION);
+    if session.exists() || !previous_session.exists() {
+        return Ok(());
+    }
+    let store = dir.join("store");
+    let previous_store = dir.join(PREVIOUS_STORE);
+    // Without a set-aside store, `store` still is the previous one.
+    if previous_store.exists() {
+        remove_path(&store).await?;
+        retry_fs(|| tokio::fs::rename(&previous_store, &store)).await?;
+    }
+    retry_fs(|| tokio::fs::rename(&previous_session, &session)).await
+}
+
+async fn discard_previous_session(dir: &Path) -> std::io::Result<()> {
+    remove_path(&dir.join(PREVIOUS_SESSION)).await?;
+    remove_path(&dir.join(PREVIOUS_STORE)).await
+}
+
+/// How long a logout may wait for the homeserver. The SDK keeps retrying a
+/// request on its own, so without a limit logging out offline never ends.
+const LOGOUT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 /// Posted when startup finds no saved session, or a saved session the
 /// homeserver actually rejected (expired/revoked token, deleted device).
@@ -139,9 +434,18 @@ async fn clear_session() {
 /// expected, unremarkable thing to find on startup. A restore that
 /// failed for some other reason -- most often the homeserver being
 /// unreachable -- is *not* this: the session is kept, and the reason is
-/// reported loudly via `LoginAction::Failure` instead.
+/// reported loudly via [`RestoreFailed`] instead.
 #[derive(Clone, Debug)]
 pub struct NotLoggedIn;
+
+/// The saved session could not be restored, for a reason other than the
+/// homeserver rejecting it. It and its store are still on disk; the string
+/// is shown to the user next to a retry button.
+#[derive(Clone, Debug)]
+pub struct RestoreFailed(pub String);
+
+/// How long a restore may take before the user is offered a retry.
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 30 });
 
 // ---------------------------------------------------------------------
 // Runtime + request channel (mirrors sliding_sync.rs almost verbatim)
@@ -190,6 +494,7 @@ struct ActiveClient {
     client: Arc<MatrixClient>,
     cancel: CancellationToken,
     tasks: JoinSet<()>,
+    session_writer: tokio::task::JoinHandle<()>,
 }
 
 /// Originally `Mutex<Option<Arc<MatrixClient>>>` with a cancel token but
@@ -235,29 +540,60 @@ fn spawn_client_task(future: impl std::future::Future<Output = ()> + Send + 'sta
     }
 }
 
-/// Installs a freshly logged-in/restored client, replacing whatever was
-/// there before. In practice never anything: every call site here only
-/// runs after `shutdown_client` has fully drained the previous one (at
-/// `Logout`) or at startup with nothing installed yet -- the single
-/// `matrix_worker_task` loop processing one request at a time is what
-/// guarantees that (a `Login` submitted during `Logout`'s drain just
-/// waits in the channel). The defensive `take`+cancel below only matters
-/// if that invariant is ever violated; it does NOT wait for the old
-/// `tasks` to finish the way `shutdown_client` does -- `JoinSet::drop`
-/// aborts whatever's left, which is a safety net for a bug, not the
-/// intended path.
-fn install_client(client: MatrixClient) -> Arc<MatrixClient> {
-    let client = Arc::new(client);
-    let mut guard = CLIENT.lock().unwrap();
-    if let Some(old) = guard.take() {
-        old.cancel.cancel();
-    }
-    *guard = Some(ActiveClient {
-        client: Arc::clone(&client),
-        cancel: CancellationToken::new(),
+/// Register the receiver before sampling the tokens. Write the snapshot
+/// before starting the only task allowed to write later revisions.
+///
+/// The flag says whether the session is safely on disk. Until it is, an
+/// earlier session that was set aside must not be deleted.
+async fn install_client(client: MatrixClient, dir: &Path) -> (Option<Session>, bool) {
+    let updates = client.subscribe_to_session_updates();
+    let session = client.session();
+    let cancel = CancellationToken::new();
+    let (session_writer, persisted) =
+        start_session_writer(dir.to_owned(), session.as_ref(), updates, cancel.clone()).await;
+    *CLIENT.lock().unwrap() = Some(ActiveClient {
+        client: Arc::new(client),
+        cancel,
         tasks: JoinSet::new(),
+        session_writer,
     });
-    client
+    // A new login is a new epoch: everything tagged from here on belongs
+    // to this client and nothing tagged before it may be applied.
+    SESSION_EPOCH.fetch_add(1, Ordering::SeqCst);
+    (session, persisted)
+}
+
+async fn start_session_writer(
+    dir: std::path::PathBuf,
+    session: Option<&Session>,
+    updates: impl futures_util::Stream<Item = Session> + Send + 'static,
+    cancel: CancellationToken,
+) -> (tokio::task::JoinHandle<()>, bool) {
+    let persisted = match session {
+        Some(snapshot) => match save_session(&dir, snapshot).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(%error, "could not persist current session");
+                false
+            }
+        },
+        None => false,
+    };
+    let writer = tokio::spawn(async move {
+        futures_util::pin_mut!(updates);
+        loop {
+            let snapshot = tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                snapshot = updates.next() => snapshot,
+            };
+            let Some(snapshot) = snapshot else { break };
+            if let Err(error) = save_session(&dir, &snapshot).await {
+                tracing::warn!(%error, "could not persist rotated session");
+            }
+        }
+    });
+    (writer, persisted)
 }
 
 /// Logs the current client out, in the order that actually guarantees
@@ -275,15 +611,13 @@ fn install_client(client: MatrixClient) -> Arc<MatrixClient> {
 ///    doesn't return until every task is actually gone, not just asked
 ///    to abort.
 ///
-/// Only once all three are done does `active` (and the `Arc<MatrixClient>`
-/// clone it held) actually drop -- running `MatrixClient`'s `Drop` and
-/// closing its SQLite handles, same as Dart's explicit `client.dispose()`
-/// -- unless some *other* clone (a request already mid-flight when
-/// `Logout` arrived) is still alive, in which case that one drops last.
-async fn shutdown_client() {
-    let Some(mut active) = CLIENT.lock().unwrap().take() else {
-        return;
-    };
+/// Join the disk writer without aborting it. A blocking filesystem operation
+/// may keep running after its awaiting task is aborted.
+async fn shutdown_client() -> Option<Arc<MatrixClient>> {
+    let mut active = CLIENT.lock().unwrap().take()?;
+    // Leaving this account also ends its epoch, so a payload still in
+    // flight from its subscriptions can no longer match the UI's.
+    SESSION_EPOCH.fetch_add(1, Ordering::SeqCst);
     active.cancel.cancel();
     let drained = tokio::time::timeout(Duration::from_secs(2), async {
         while active.tasks.join_next().await.is_some() {}
@@ -297,6 +631,10 @@ async fn shutdown_client() {
         // so this doesn't need its own timeout.
         while active.tasks.join_next().await.is_some() {}
     }
+    if active.session_writer.await.is_err() {
+        tracing::warn!("session writer terminated unexpectedly");
+    }
+    Some(active.client)
 }
 
 /// Called once from `App::handle_startup`. Spawns the worker task and
@@ -336,12 +674,13 @@ pub enum MatrixRequest {
         homeserver_url: String,
         username: String,
         password: String,
-        store_path: String,
     },
     RestoreSession {
-        store_path: String,
         session: Session,
     },
+    /// Re-runs the startup restore of the saved session, after
+    /// [`RestoreFailed`].
+    RetryRestore,
     StartSync,
     StopSync,
     FetchAccountDisplayName,
@@ -395,7 +734,19 @@ pub enum MatrixRequest {
     /// Replaces `_detach()`: stop the live timeline, if any.
     CloseRoom,
     SendText {
+        /// The room the UI believes it is sending to. The worker checks
+        /// it against its own open room instead of trusting that the
+        /// two agree: if the open failed, or a `CloseRoom` is queued in
+        /// front of this, they do not -- and the old code sent to
+        /// whatever happened to be open, or dropped the request with no
+        /// answer at all.
+        room_id: String,
         body: String,
+        /// Minted by the UI and only echoed back on the answer -- the
+        /// worker neither generates nor interprets it. It is what lets
+        /// the composer tell an older send's answer from the newest
+        /// one's when two sends with identical bodies are in flight.
+        send_id: u64,
     },
 }
 
@@ -418,7 +769,10 @@ pub enum LoginAction {
 /// See `MatrixRequest`.
 #[derive(Clone, Debug)]
 pub enum AccountAction {
-    DisplayName(Option<String>),
+    /// `epoch` is the login this answer was fetched for (see
+    /// `SESSION_EPOCH`): the settings panel drops a name that belongs to
+    /// an account it is no longer showing.
+    DisplayName { epoch: u64, name: Option<String> },
 }
 
 /// Posted by `FetchRoomMembers` and consumed by `home_screen.rs`'s
@@ -463,9 +817,22 @@ pub enum RoomOpenAction {
 }
 
 #[derive(Clone, Debug)]
+/// Both variants carry the room they answer for, so an answer that
+/// arrives after the user switched rooms cannot touch the composer of
+/// the room now open. `Sent` also carries the body it actually sent:
+/// the UI clears the composer only when it still holds exactly that
+/// text, so anything typed after Enter survives.
 pub enum SendTextAction {
-    Sent,
-    Failed(String),
+    Sent {
+        room_id: String,
+        body: String,
+        send_id: u64,
+    },
+    Failed {
+        room_id: String,
+        error: String,
+        send_id: u64,
+    },
 }
 
 /// One-shot result of `FetchSpaceRooms`, posted as an action and
@@ -474,7 +841,15 @@ pub enum SendTextAction {
 /// drained queues instead, because those are subscriptions rather
 /// than request/response pairs.
 #[derive(Clone, Debug)]
-pub struct SpaceRoomsAction(pub Result<Vec<RoomSummary>, String>);
+/// `epoch` and `space_id` are the identity tags: the UI applies the
+/// answer only when both still match what is selected, so an older
+/// space's rooms cannot land under a newer space's title and a previous
+/// login's answer cannot land at all.
+pub struct SpaceRoomsAction {
+    pub epoch: u64,
+    pub space_id: String,
+    pub result: Result<Vec<RoomSummary>, String>,
+}
 
 /// High-frequency snapshots: pushed from the worker with no cap, drained
 /// on the UI thread every signal. Same choice Robrix made for its room
@@ -483,9 +858,9 @@ pub struct SpaceRoomsAction(pub Result<Vec<RoomSummary>, String>);
 /// full snapshots, not deltas -- a widget that's behind by two pushes
 /// just wants the newest one, which is exactly what draining to
 /// exhaustion and keeping the last gives it.
-static ROOMS_QUEUE: SegQueue<Vec<RoomSummary>> = SegQueue::new();
-static DIRECT_ROOMS_QUEUE: SegQueue<Vec<RoomSummary>> = SegQueue::new();
-static SPACES_QUEUE: SegQueue<Vec<SpaceSummary>> = SegQueue::new();
+static ROOMS_QUEUE: SegQueue<Tagged<Vec<RoomSummary>>> = SegQueue::new();
+static DIRECT_ROOMS_QUEUE: SegQueue<Tagged<Vec<RoomSummary>>> = SegQueue::new();
+static SPACES_QUEUE: SegQueue<Tagged<Vec<SpaceSummary>>> = SegQueue::new();
 /// Tagged with the generation they were produced for (see
 /// `MatrixRequest::OpenRoom`'s doc comment) so the UI's own monotonic
 /// "last-seen" comparison is the thing that decides staleness -- not
@@ -495,8 +870,35 @@ static SPACES_QUEUE: SegQueue<Vec<SpaceSummary>> = SegQueue::new();
 /// reach the same conclusion independently, without trusting that these
 /// queues and `Cx::post_action` happen to arrive in the order they were
 /// produced.
-static TIMELINE_MESSAGES_QUEUE: SegQueue<(u64, Vec<TimelineMessage>)> = SegQueue::new();
+static TIMELINE_MESSAGES_QUEUE: SegQueue<TimelineSnapshot> = SegQueue::new();
 static BACK_PAGINATION_QUEUE: SegQueue<(u64, BackPaginationStatus)> = SegQueue::new();
+
+/// A subscription snapshot with the login it belongs to.
+///
+/// These three subscriptions have no room or space to match on -- they
+/// *are* the account's own lists -- so the epoch is their whole
+/// identity, and it is what closes the 2026-12-12 audit's finding 5:
+/// `subscribe_*().await` can resolve after `cancel` has already been
+/// flipped, and the initial snapshot was then pushed unconditionally,
+/// where it sat in a queue nothing drains on logout. A worker-side
+/// cancellation check before the push narrows that window but cannot
+/// close it (cancellation can land between the check and the push), so
+/// the tag is the invariant and the check is only an optimisation.
+pub struct Tagged<T> {
+    pub epoch: u64,
+    pub value: T,
+}
+
+/// One timeline snapshot with the full identity of what produced it:
+/// the login (`epoch`), the room, and the open's own `generation`. A
+/// named struct rather than a tuple because three numbers and a vector
+/// in one tuple stopped being readable.
+pub struct TimelineSnapshot {
+    pub epoch: u64,
+    pub room_id: String,
+    pub generation: u64,
+    pub messages: Vec<TimelineMessage>,
+}
 
 /// Drain helper every queue above shares. Call from `App::handle_signal`
 /// or a widget's own signal handling; returns only the newest snapshot,
@@ -509,16 +911,16 @@ fn drain_latest<T>(queue: &SegQueue<T>) -> Option<T> {
     latest
 }
 
-pub fn drain_rooms() -> Option<Vec<RoomSummary>> {
+pub fn drain_rooms() -> Option<Tagged<Vec<RoomSummary>>> {
     drain_latest(&ROOMS_QUEUE)
 }
-pub fn drain_direct_rooms() -> Option<Vec<RoomSummary>> {
+pub fn drain_direct_rooms() -> Option<Tagged<Vec<RoomSummary>>> {
     drain_latest(&DIRECT_ROOMS_QUEUE)
 }
-pub fn drain_spaces() -> Option<Vec<SpaceSummary>> {
+pub fn drain_spaces() -> Option<Tagged<Vec<SpaceSummary>>> {
     drain_latest(&SPACES_QUEUE)
 }
-pub fn drain_timeline_messages() -> Option<(u64, Vec<TimelineMessage>)> {
+pub fn drain_timeline_messages() -> Option<TimelineSnapshot> {
     drain_latest(&TIMELINE_MESSAGES_QUEUE)
 }
 pub fn drain_back_pagination_status() -> Option<(u64, BackPaginationStatus)> {
@@ -534,6 +936,28 @@ pub fn drain_back_pagination_status() -> Option<(u64, BackPaginationStatus)> {
 /// this one is the worker's source of truth for "is this still current".
 static ROOM_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// The account identity carried on every worker->UI payload whose
+/// meaning depends on *which login* asked for it (see the border rule in
+/// `reports/2026-12-13-audit-remediation-plan.md`). Bumped in exactly
+/// two places -- `install_client` and `shutdown_client` -- so every
+/// login and every logout starts a new epoch.
+///
+/// An epoch rather than the MXID, for two reasons: the worker has no
+/// cheap user-id accessor (only `client.session()`), and a re-login of
+/// the *same* account has to count as a different session here, which an
+/// MXID cannot express. Room id alone is not enough either -- `reset()`
+/// does not drain the queues, so a payload left over from the previous
+/// login passes a room-only check whenever the next account happens to
+/// open the same Matrix room id.
+static SESSION_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// The epoch payloads produced right now belong to. Read by the UI once
+/// per login (`LoginAction::Success` handling in `app_shell.rs`) and by
+/// every tagging site below.
+pub fn current_session_epoch() -> u64 {
+    SESSION_EPOCH.load(Ordering::SeqCst)
+}
+
 /// Live handle + its cancellation-ordering, mirrors `_detach()`.
 ///
 /// `RoomTimeline` has no `Clone` (it's a thin handle over `Timeline` +
@@ -546,6 +970,9 @@ static ROOM_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// itself.
 struct OpenRoomState {
     generation: u64,
+    /// The room this timeline belongs to, so `SendText` can say which
+    /// room its answer is about without taking the lock twice.
+    room_id: String,
     timeline: Arc<RoomTimeline>,
 }
 
@@ -566,6 +993,10 @@ fn close_open_room() {
 }
 
 async fn open_room(client: &MatrixClient, room_id: String, generation: u64) {
+    // Sampled once, here: the login this open belongs to. Re-reading it
+    // at each push would tag a snapshot produced for the previous
+    // account with the new account's epoch.
+    let epoch = current_session_epoch();
     // Stale before we even start -- a newer OpenRoom/CloseRoom already
     // landed. Equivalent to Dart's `_isStale` check right after `_detach`.
     if generation != ROOM_GENERATION.load(Ordering::SeqCst) {
@@ -596,6 +1027,7 @@ async fn open_room(client: &MatrixClient, room_id: String, generation: u64) {
     let timeline = Arc::new(timeline);
     *OPEN_ROOM.lock().unwrap() = Some(OpenRoomState {
         generation,
+        room_id: room_id.clone(),
         timeline: Arc::clone(&timeline),
     });
     Cx::post_action(RoomOpenAction::Opened {
@@ -613,18 +1045,29 @@ async fn open_room(client: &MatrixClient, room_id: String, generation: u64) {
     // that was already in-flight the instant `close_open_room` ran.
     {
         let timeline = Arc::clone(&timeline);
+        let snapshot_room_id = room_id.clone();
         tokio::spawn(async move {
             let (initial, updates) = timeline.subscribe_messages().await;
             futures_util::pin_mut!(updates);
             if is_current(generation) {
-                TIMELINE_MESSAGES_QUEUE.push((generation, initial));
+                TIMELINE_MESSAGES_QUEUE.push(TimelineSnapshot {
+                    epoch,
+                    room_id: snapshot_room_id.clone(),
+                    generation,
+                    messages: initial,
+                });
                 SignalToUI::set_ui_signal();
             }
             while let Some(snapshot) = updates.next().await {
                 if !is_current(generation) {
                     return;
                 }
-                TIMELINE_MESSAGES_QUEUE.push((generation, snapshot));
+                TIMELINE_MESSAGES_QUEUE.push(TimelineSnapshot {
+                    epoch,
+                    room_id: snapshot_room_id.clone(),
+                    generation,
+                    messages: snapshot,
+                });
                 SignalToUI::set_ui_signal();
             }
         });
@@ -685,67 +1128,128 @@ async fn backfill(timeline: Arc<RoomTimeline>, generation: u64) {
 // The worker loop
 // ---------------------------------------------------------------------
 
-async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
-    // Replaces Dart's `_tryRestore()` (`main.dart`): attempt a saved
-    // session before processing any request, exactly once, at startup.
-    // Deliberately posts the quiet `NotLoggedIn` action (not
-    // `LoginAction::Failure`) on a missing or unusable session -- see
-    // that type's doc comment for why.
-    match load_session().await {
-        Some(session) => {
-            match MatrixClient::restore(Path::new(&sqlite_store_path()), session).await {
+/// Replaces Dart's `_tryRestore()` (`main.dart`): runs at startup, before
+/// any request, and again on [`MatrixRequest::RetryRestore`].
+///
+/// Posts exactly one of `LoginAction::Success`, [`NotLoggedIn`] or
+/// [`RestoreFailed`], so the window always has a screen to show.
+/// `NotLoggedIn` is the quiet one for a missing or rejected session --
+/// see that type's doc comment for why.
+async fn restore_saved_session() {
+    let mut leftover = None;
+    let saved = match private_data_dir() {
+        Ok(dir) => {
+            // A crash in the middle of a login can leave the earlier session
+            // set aside; with a readable current one the leftovers are stale.
+            let mut session = load_session(&dir).await;
+            let leftovers = if session.is_some() {
+                discard_previous_session(&dir).await
+            } else {
+                let recovered = recover_previous_session(&dir).await;
+                session = load_session(&dir).await;
+                recovered
+            };
+            match leftovers {
+                Ok(()) if session.is_none() => {
+                    leftover = finish_interrupted_logout(&dir).await.err();
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    tracing::error!(%error, "could not tidy up after an interrupted login");
+                }
+            }
+            Ok(session.map(|session| (dir, session)))
+        }
+        Err(error) => Err(error),
+    };
+    match saved {
+        Err(error) => {
+            tracing::error!(%error, "could not prepare private local storage");
+            Cx::post_action(RestoreFailed(format!(
+                "Could not prepare private local storage. ({error})"
+            )));
+        }
+        Ok(Some((dir, session))) => {
+            // A server that accepts the connection and then stalls must end
+            // in the offline screen too, not in an empty window.
+            let store = dir.join("store");
+            let restore = MatrixClient::restore(&store, session);
+            let Ok(restored) = tokio::time::timeout(RESTORE_TIMEOUT, restore).await else {
+                tracing::warn!("restoring the saved session timed out, keeping it");
+                Cx::post_action(restore_failure(&"the homeserver did not answer in time"));
+                return;
+            };
+            match restored {
                 Ok(client) => {
-                    let restored_session = client.session();
-                    install_client(client);
+                    let (restored_session, _) = install_client(client, &dir).await;
                     match restored_session {
                         Some(s) => Cx::post_action(LoginAction::Success(s)),
                         None => Cx::post_action(NotLoggedIn),
                     }
                 }
                 Err(e) => {
-                    // The error was discarded here (`Err(_)`) until
-                    // 2026-12-09, which made this the single most
-                    // opaque failure in the app: a saved session that
-                    // fails to restore for *any* reason — including a
-                    // transient network failure or an unreachable
-                    // homeserver — landed here, got wiped from disk, and
-                    // dropped the user on the login screen with no
-                    // explanation and no trace of why. On 2026-12-10 a
-                    // momentary `502` on the owner's `.well-known`
-                    // lookup did exactly that, destroying a working
-                    // session over a server hiccup.
-                    //
-                    // The wipe is now narrowed to an actual auth
-                    // rejection: only the homeserver saying the token is
-                    // dead justifies deleting it. Everything else — DNS,
-                    // TLS, a `502`, a store failure — keeps the session
-                    // on disk so the next launch retries it, and is
-                    // reported loudly because the user deserves to know
-                    // why the app did not start logged in.
-                    //
-                    // The asymmetry is deliberate. A false negative
-                    // (keeping a genuinely dead session) costs one more
-                    // failed restore on the next launch and is
-                    // recoverable; a false positive (wiping a live
-                    // session because the connection blipped) logs the
-                    // user out irrecoverably. So when in doubt, keep it.
-                    if e.is_auth_rejection() {
-                        tracing::warn!("the homeserver rejected the saved session, clearing it: {e}");
-                        clear_session().await;
-                        Cx::post_action(NotLoggedIn);
-                    } else {
-                        tracing::warn!("restoring the saved session failed, keeping it: {e}");
-                        Cx::post_action(LoginAction::Failure(format!(
-                            "Could not reach the homeserver to restore the saved session. \
-                             The saved session was kept and will be retried on the next \
-                             launch. ({e})"
-                        )));
-                    }
+                    report_restore_error(e.is_auth_rejection(), &e).await;
                 }
             }
         }
-        None => Cx::post_action(NotLoggedIn),
+        Ok(None) => {
+            Cx::post_action(NotLoggedIn);
+            if let Some(error) = leftover {
+                Cx::post_action(LoginAction::Failure(leftover_warning(&error)));
+            }
+        }
     }
+}
+
+async fn report_restore_error(auth_rejected: bool, error: &(dyn std::fmt::Display + Sync)) {
+    // The error was discarded here (`Err(_)`) until
+    // 2026-12-09, which made this the single most
+    // opaque failure in the app: a saved session that
+    // fails to restore for *any* reason — including a
+    // transient network failure or an unreachable
+    // homeserver — landed here, got wiped from disk, and
+    // dropped the user on the login screen with no
+    // explanation and no trace of why. On 2026-12-10 a
+    // momentary `502` on the owner's `.well-known`
+    // lookup did exactly that, destroying a working
+    // session over a server hiccup.
+    //
+    // The wipe is now narrowed to an actual auth
+    // rejection: only the homeserver saying the token is
+    // dead justifies deleting it. Everything else — DNS,
+    // TLS, a `502`, a store failure — keeps the session
+    // on disk so the next launch retries it, and is
+    // reported loudly because the user deserves to know
+    // why the app did not start logged in.
+    //
+    // The asymmetry is deliberate. A false negative
+    // (keeping a genuinely dead session) costs one more
+    // failed restore on the next launch and is
+    // recoverable; a false positive (wiping a live
+    // session because the connection blipped) logs the
+    // user out irrecoverably. So when in doubt, keep it.
+    if auth_rejected {
+        tracing::warn!("the homeserver rejected the saved session, clearing it: {error}");
+        let cleared = clear_session().await;
+        Cx::post_action(NotLoggedIn);
+        if let Err(error) = cleared {
+            Cx::post_action(LoginAction::Failure(leftover_warning(&error)));
+        }
+    } else {
+        tracing::warn!("restoring the saved session failed, keeping it: {error}");
+        Cx::post_action(restore_failure(error));
+    }
+}
+
+fn restore_failure(error: &dyn std::fmt::Display) -> RestoreFailed {
+    RestoreFailed(format!(
+        "Could not reach the homeserver to restore the saved session. \
+         The saved session was kept. ({error})"
+    ))
+}
+
+async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
+    restore_saved_session().await;
 
     while let Some(request) = requests.recv().await {
         match request {
@@ -753,44 +1257,59 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 homeserver_url,
                 username,
                 password,
-                store_path,
             } => {
+                if current_client().is_some() {
+                    continue;
+                }
+                // Before the password goes anywhere: the token and keys it
+                // buys would have no safe place to be written to.
+                let data_dir = match private_data_dir() {
+                    Ok(dir) => dir,
+                    Err(error) => {
+                        Cx::post_action(storage_failure(&error));
+                        continue;
+                    }
+                };
                 // A password login always mints a *new* device, so any
                 // store left on disk belongs to a different device and
                 // will fail matrix-sdk's "account in the store doesn't
                 // match the account in the constructor" guard (observed
                 // on Windows 2026-12-11: expected `mEgiBJ4E2a`, got
                 // `9uItqAkPgZ`). Clear it up front rather than waiting
-                // for that failure. Safe to do: reaching `Login` means no
-                // session was restored, so whatever is on disk is not
-                // something the app could otherwise be using. This gap
+                // for that failure -- but only set a saved
+                // session aside, because it may still be alive (see
+                // `set_aside_session`). This gap
                 // became reachable when the restore path was narrowed on
                 // 2026-12-10 to keep a session through transient
                 // failures (`ClientError::is_auth_rejection`): the stale
                 // store now survives that failed restore too, and the
                 // next login walks into the guard. See `clear_session`'s
                 // doc comment for the history of this exact error.
-                clear_session().await;
+                if let Err(error) = set_aside_session(&data_dir).await {
+                    tracing::error!(%error, "could not prepare the store for a login");
+                    if let Err(error) = recover_previous_session(&data_dir).await {
+                        tracing::error!(%error, "could not bring the saved session back");
+                    }
+                    Cx::post_action(LoginAction::Failure(format!(
+                        "Could not prepare local storage for a new login. ({error})"
+                    )));
+                    continue;
+                }
                 match MatrixClient::login(
                     &homeserver_url,
                     &username,
                     &password,
-                    Path::new(&store_path),
+                    &data_dir.join("store"),
                 )
                 .await
                 {
                     Ok(client) => {
-                        let session = client.session();
-                        install_client(client);
-                        // Mirrors `login_screen.dart`'s `_login()` saving
-                        // on success -- a failure to write the file is
-                        // not fatal to the login itself, just means next
-                        // launch asks again; logged rather than silently
-                        // swallowed.
-                        if let Some(s) = &session
-                            && let Err(e) = save_session(s).await
-                        {
-                            makepad_widgets::error!("save_session failed: {e}");
+                        let (session, persisted) = install_client(client, &data_dir).await;
+                        // Not saved (a full disk, say): this login works
+                        // until the app closes, and the next start brings
+                        // the earlier session back instead of nothing.
+                        if persisted && let Err(error) = discard_previous_session(&data_dir).await {
+                            tracing::error!(%error, "could not delete the replaced session");
                         }
                         Cx::post_action(match session {
                             Some(s) => LoginAction::Success(s),
@@ -799,32 +1318,57 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     }
                     Err(e) => {
                         // A failed attempt can still leave a partially
-                        // created store behind, so wipe it here as well
-                        // as up front -- the pre-login clear above means
-                        // this is no longer the only guard, just cleanup
-                        // for this specific failure.
-                        clear_session().await;
+                        // created store behind: replace it with the
+                        // session set aside above, or just delete it.
+                        let cleanup = if data_dir.join(PREVIOUS_SESSION).exists() {
+                            recover_previous_session(&data_dir).await
+                        } else {
+                            remove_path(&data_dir.join("store")).await
+                        };
+                        if let Err(error) = cleanup {
+                            tracing::error!(%error, "could not clean up after a failed login");
+                        }
                         Cx::post_action(LoginAction::Failure(e.to_string()));
                     }
                 }
             }
 
-            MatrixRequest::RestoreSession {
-                store_path,
-                session,
-            } => match MatrixClient::restore(Path::new(&store_path), session).await {
-                Ok(client) => {
-                    let session = client.session();
-                    install_client(client);
-                    if let Some(s) = session {
-                        Cx::post_action(LoginAction::Success(s));
+            MatrixRequest::RetryRestore => {
+                if current_client().is_none() {
+                    restore_saved_session().await;
+                }
+            }
+
+            MatrixRequest::RestoreSession { session } => {
+                if current_client().is_some() {
+                    continue;
+                }
+                let data_dir = match private_data_dir() {
+                    Ok(dir) => dir,
+                    Err(error) => {
+                        Cx::post_action(storage_failure(&error));
+                        continue;
+                    }
+                };
+                match MatrixClient::restore(&data_dir.join("store"), session).await {
+                    Ok(client) => {
+                        let (session, _) = install_client(client, &data_dir).await;
+                        if let Some(s) = session {
+                            Cx::post_action(LoginAction::Success(s));
+                        }
+                    }
+                    Err(e) => {
+                        // Same rule as the startup restore above.
+                        let mut message = e.to_string();
+                        if e.is_auth_rejection()
+                            && let Err(error) = clear_session().await
+                        {
+                            message = format!("{message} {}", leftover_warning(&error));
+                        }
+                        Cx::post_action(LoginAction::Failure(message));
                     }
                 }
-                Err(e) => {
-                    clear_session().await;
-                    Cx::post_action(LoginAction::Failure(e.to_string()));
-                }
-            },
+            }
 
             MatrixRequest::StartSync => {
                 if let Some(client) = current_client() {
@@ -840,39 +1384,22 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
             MatrixRequest::FetchAccountDisplayName => {
                 if let Some(client) = current_client() {
                     match client.account_display_name().await {
-                        Ok(name) => Cx::post_action(AccountAction::DisplayName(name)),
+                        Ok(name) => Cx::post_action(AccountAction::DisplayName {
+                            epoch: current_session_epoch(),
+                            name,
+                        }),
                         Err(e) => makepad_widgets::error!("account_display_name failed: {e}"),
                     }
                 }
             }
 
             MatrixRequest::Logout => {
-                if let Some(client) = current_client() {
-                    client.stop_sync().await;
-                }
-                // Mirrors the room-switch race's own fix (see
-                // `open_room`'s doc comments): invalidate whatever room
-                // is open so its subscriber tasks stop touching the
-                // queues below a screen that's about to disappear.
-                ROOM_GENERATION.fetch_add(1, Ordering::SeqCst);
-                close_open_room();
-                // Cancels the three client-level subscriptions below
-                // (see `ActiveClient`'s doc comment) and drops the slot.
-                // Dropping the last `Arc<MatrixClient>` clone -- not
-                // necessarily this call, if a request is mid-flight --
-                // is what actually runs `MatrixClient`'s `Drop` and
-                // closes its SQLite handles, same as Dart's explicit
-                // `client.dispose()`.
-                // Does not return until every client-level subscription
-                // below is confirmed finished (see `shutdown_client`'s
-                // own doc comment) -- the request after this one in the
-                // channel (a fresh `Login`, say) only starts once this
-                // `.await` resolves, which is what makes "no second set
-                // of subscriptions starts before the first fully stops"
-                // true by construction, not by a separate guard.
-                shutdown_client().await;
-                clear_session().await;
+                let warning = log_out().await;
                 Cx::post_action(NotLoggedIn);
+                // After `NotLoggedIn`, so it lands on the login screen.
+                if let Some(warning) = warning {
+                    Cx::post_action(LoginAction::Failure(warning));
+                }
             }
 
             // All three below race their stream against `cancel`, and
@@ -891,9 +1418,18 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 let Some(cancel) = current_cancel() else {
                     continue;
                 };
+                // Sampled before the task starts, while this client is
+                // installed: the login these snapshots belong to.
+                let epoch = current_session_epoch();
                 spawn_client_task(async move {
                     let (initial, updates) = client.subscribe_rooms().await;
                     futures_util::pin_mut!(updates);
+                    // Best-effort only -- see `Tagged`. The UI's epoch
+                    // check is what actually keeps this snapshot out of
+                    // the next account's room list.
+                    if cancel.is_cancelled() {
+                        return;
+                    }
                     // The two numbers that tell apart "sync returned no
                     // rooms" from "rooms arrived but the UI didn't draw
                     // them" — indistinguishable on screen, and the
@@ -903,7 +1439,10 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                         "room subscription: {} room(s) in the initial snapshot",
                         initial.len()
                     );
-                    ROOMS_QUEUE.push(initial);
+                    ROOMS_QUEUE.push(Tagged {
+                        epoch,
+                        value: initial,
+                    });
                     SignalToUI::set_ui_signal();
                     loop {
                         let snapshot = tokio::select! {
@@ -912,7 +1451,10 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                         };
                         let Some(snapshot) = snapshot else { break };
                         tracing::debug!("room subscription update: {} room(s)", snapshot.len());
-                        ROOMS_QUEUE.push(snapshot);
+                        ROOMS_QUEUE.push(Tagged {
+                            epoch,
+                            value: snapshot,
+                        });
                         SignalToUI::set_ui_signal();
                     }
                 });
@@ -924,10 +1466,17 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 let Some(cancel) = current_cancel() else {
                     continue;
                 };
+                let epoch = current_session_epoch();
                 spawn_client_task(async move {
                     let (initial, updates) = client.subscribe_direct_rooms().await;
                     futures_util::pin_mut!(updates);
-                    DIRECT_ROOMS_QUEUE.push(initial);
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    DIRECT_ROOMS_QUEUE.push(Tagged {
+                        epoch,
+                        value: initial,
+                    });
                     SignalToUI::set_ui_signal();
                     loop {
                         let snapshot = tokio::select! {
@@ -935,7 +1484,10 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                             snapshot = updates.next() => snapshot,
                         };
                         let Some(snapshot) = snapshot else { break };
-                        DIRECT_ROOMS_QUEUE.push(snapshot);
+                        DIRECT_ROOMS_QUEUE.push(Tagged {
+                            epoch,
+                            value: snapshot,
+                        });
                         SignalToUI::set_ui_signal();
                     }
                 });
@@ -947,9 +1499,16 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 let Some(cancel) = current_cancel() else {
                     continue;
                 };
+                let epoch = current_session_epoch();
                 spawn_client_task(async move {
                     let (initial, mut updates) = client.subscribe_top_level_joined_spaces().await;
-                    SPACES_QUEUE.push(initial);
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    SPACES_QUEUE.push(Tagged {
+                        epoch,
+                        value: initial,
+                    });
                     SignalToUI::set_ui_signal();
                     loop {
                         let snapshot = tokio::select! {
@@ -957,7 +1516,10 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                             snapshot = updates.next() => snapshot,
                         };
                         let Some(snapshot) = snapshot else { break };
-                        SPACES_QUEUE.push(snapshot);
+                        SPACES_QUEUE.push(Tagged {
+                            epoch,
+                            value: snapshot,
+                        });
                         SignalToUI::set_ui_signal();
                     }
                 });
@@ -971,7 +1533,11 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                     .space_rooms(&space_id)
                     .await
                     .map_err(|e| e.to_string());
-                Cx::post_action(SpaceRoomsAction(result));
+                Cx::post_action(SpaceRoomsAction {
+                    epoch: current_session_epoch(),
+                    space_id,
+                    result,
+                });
             }
 
             MatrixRequest::FetchRoomMembers { room_id } => {
@@ -1001,18 +1567,664 @@ async fn matrix_worker_task(mut requests: UnboundedReceiver<MatrixRequest>) {
                 close_open_room();
             }
 
-            MatrixRequest::SendText { body } => {
-                let timeline = OPEN_ROOM
+            MatrixRequest::SendText {
+                room_id,
+                body,
+                send_id,
+            } => {
+                let open = OPEN_ROOM
                     .lock()
                     .unwrap()
                     .as_ref()
-                    .map(|s| s.timeline.clone());
-                let Some(timeline) = timeline else { continue };
+                    .map(|s| (s.room_id.clone(), s.timeline.clone()));
+                // One lock acquisition above; the guard is dropped
+                // before the `.await` below.
+                let Some(timeline) = open
+                    .filter(|(open_id, _)| *open_id == room_id)
+                    .map(|(_, timeline)| timeline)
+                else {
+                    // Never silent. The text stays in the composer (a
+                    // failure touches neither it nor the draft map) and
+                    // the user is told it did not go out, instead of
+                    // the 2026-12-12 audit's "kept but nothing says it
+                    // did not go out".
+                    tracing::warn!(%room_id, send_id, "send dropped: that room is not open");
+                    Cx::post_action(SendTextAction::Failed {
+                        room_id,
+                        error: "That room is not open, so the message was not sent.".into(),
+                        send_id,
+                    });
+                    continue;
+                };
                 match timeline.send_text(&body).await {
-                    Ok(()) => Cx::post_action(SendTextAction::Sent),
-                    Err(e) => Cx::post_action(SendTextAction::Failed(e.to_string())),
+                    Ok(()) => Cx::post_action(SendTextAction::Sent {
+                        room_id,
+                        body,
+                        send_id,
+                    }),
+                    Err(e) => Cx::post_action(SendTextAction::Failed {
+                        room_id,
+                        error: e.to_string(),
+                        send_id,
+                    }),
                 }
             }
         }
+    }
+    // A normal worker stop keeps the session. A rotation may already be
+    // queued when cancellation wakes the writer.
+    if let Some(client) = shutdown_client().await
+        && let Some(session) = client.session()
+    {
+        let saved = match app_data_dir() {
+            Ok(dir) => save_session(&dir, &session).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = saved {
+            tracing::warn!(%error, "could not persist final session");
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod session_tests {
+    use super::*;
+    use serde_json::json;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_partial_json, header, method, path, path_regex},
+    };
+
+    #[tokio::test]
+    async fn queued_rotation_follows_initial_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let initial: Session = serde_json::from_value(json!({
+            "homeserver_url": "https://localhost", "device_id": "TEST",
+            "user_id": "@test:localhost", "access_token": "old", "refresh_token": "old-refresh"
+        }))
+        .unwrap();
+        let mut rotated = initial.clone();
+        rotated.access_token = "new".into();
+        rotated.refresh_token = Some("new-refresh".into());
+        let (writer, persisted) = start_session_writer(
+            dir.path().to_owned(),
+            Some(&initial),
+            futures_util::stream::iter([rotated]),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(persisted);
+        writer.await.unwrap();
+        let saved: Session =
+            serde_json::from_slice(&std::fs::read(dir.path().join("session.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved.access_token, "new");
+        assert_eq!(saved.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(saved.device_id, initial.device_id);
+    }
+
+    // ProjectDirs and the worker slot are process-wide. Run the worker in a
+    // child with its own XDG directory, including on developer machines.
+    #[test]
+    fn worker_session_lifecycle() {
+        const CHILD: &str = "MATRIX_SESSION_TEST_DIR";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            assert_eq!(
+                app_data_dir().unwrap(),
+                Path::new(&dir).join("matrix-client")
+            );
+            let posted = Arc::new(Mutex::new(Vec::new()));
+            let sink = Arc::clone(&posted);
+            let mut cx = Cx::new(Box::new(move |_, event| {
+                if let makepad_widgets::Event::Actions(actions) = event {
+                    for action in actions {
+                        let mut sink = sink.lock().unwrap();
+                        if let Some(RestoreFailed(error)) = action.downcast_ref() {
+                            sink.push(format!("failed: {error}"));
+                        } else if action.downcast_ref::<NotLoggedIn>().is_some() {
+                            sink.push("not logged in".to_owned());
+                        } else if let Some(LoginAction::Success(_)) = action.downcast_ref() {
+                            sink.push("success".to_owned());
+                        }
+                    }
+                }
+            }));
+            tokio_runtime().block_on(async {
+                // 500: the SDK retries it without end, like an offline
+                // logout; only `LOGOUT_TIMEOUT` gets past it.
+                for status in [200, 403, 500] {
+                    tokio::time::timeout(Duration::from_secs(30), lifecycle(status))
+                        .await
+                        .unwrap();
+                }
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    a_failed_login_keeps_the_saved_session(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(mode(&app_data_dir().unwrap()), 0o700);
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    an_unsaved_login_keeps_the_earlier_session(),
+                )
+                .await
+                .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    an_unreachable_homeserver_can_be_retried(&mut cx, &posted),
+                )
+                .await
+                .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(30),
+                    no_login_without_a_private_directory(),
+                )
+                .await
+                .unwrap();
+            });
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "matrix_worker::session_tests::worker_session_lifecycle",
+                "--nocapture",
+            ])
+            .env(CHILD, dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    /// The fallback itself. Its caller's `None` arm is unreachable from
+    /// here -- see `fallback_data_dir`'s doc comment for why an
+    /// environment test cannot force it on Linux, which is also why the
+    /// first attempt at this test (a child process with `HOME` and
+    /// `XDG_DATA_HOME` removed) failed: `directories` read the passwd
+    /// database and returned the real home directory anyway.
+    #[test]
+    fn the_fallback_data_dir_is_a_writable_temporary_one() {
+        let dir = fallback_data_dir().unwrap();
+        assert!(dir.starts_with(std::env::temp_dir()));
+        assert!(dir.is_absolute());
+        // The point of the fallback is that the app starts: the
+        // directory has to exist, not merely be nameable -- and nobody
+        // else may be able to read it or guess its name.
+        assert_eq!(mode(&dir), 0o700);
+        assert_ne!(dir, std::env::temp_dir().join("matrix-client"));
+        assert_eq!(
+            dir,
+            fallback_data_dir().unwrap(),
+            "one directory per process"
+        );
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_temporary_dir_that_cannot_be_created_is_an_error() {
+        let base = tempfile::tempdir().unwrap();
+        assert!(private_temp_dir(&base.path().join("missing")).is_err());
+    }
+
+    // `/` stands in for a directory owned by somebody else.
+    #[test]
+    fn a_foreign_dir_is_refused() {
+        use std::os::unix::fs::MetadataExt;
+        let own = tempfile::tempdir().unwrap();
+        if std::fs::metadata(own.path()).unwrap().uid() == 0 {
+            return; // root may change any directory
+        }
+        assert!(ensure_private_dir(Path::new("/")).is_err());
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_world_readable_data_dir_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let fresh = base.path().join("fresh");
+        ensure_private_dir(&fresh).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+
+        let old = base.path().join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_private_dir(&old).unwrap();
+        assert_eq!(mode(&old), 0o700);
+    }
+
+    /// A data directory holding one saved session and its store.
+    fn saved_session_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("session.json"), "old").unwrap();
+        std::fs::create_dir(dir.path().join("store")).unwrap();
+        std::fs::write(dir.path().join("store/keys"), "old keys").unwrap();
+        dir
+    }
+
+    fn assert_old_session_is_back(dir: &Path) {
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), b"old");
+        assert_eq!(std::fs::read(dir.join("store/keys")).unwrap(), b"old keys");
+        assert!(!dir.join(PREVIOUS_SESSION).exists());
+        assert!(!dir.join(PREVIOUS_STORE).exists());
+    }
+
+    #[tokio::test]
+    async fn a_set_aside_session_comes_back_over_a_half_made_store() {
+        let dir = saved_session_dir();
+        let dir = dir.path();
+        set_aside_session(dir).await.unwrap();
+        assert!(!dir.join("session.json").exists());
+        assert!(!dir.join("store").exists());
+
+        std::fs::create_dir(dir.join("store")).unwrap();
+        std::fs::write(dir.join("store/keys"), "half-made").unwrap();
+        recover_previous_session(dir).await.unwrap();
+        assert_old_session_is_back(dir);
+    }
+
+    // A crash between the two renames, in either direction, leaves the
+    // session file set aside and the store in place.
+    #[tokio::test]
+    async fn an_interrupted_move_keeps_the_store() {
+        let dir = saved_session_dir();
+        let dir = dir.path();
+        std::fs::rename(dir.join("session.json"), dir.join(PREVIOUS_SESSION)).unwrap();
+        recover_previous_session(dir).await.unwrap();
+        assert_old_session_is_back(dir);
+    }
+
+    #[tokio::test]
+    async fn a_successful_login_drops_the_set_aside_session() {
+        let dir = saved_session_dir();
+        let dir = dir.path();
+        set_aside_session(dir).await.unwrap();
+        std::fs::write(dir.join("session.json"), "new").unwrap();
+        // A current session always wins over a leftover.
+        recover_previous_session(dir).await.unwrap();
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), b"new");
+
+        discard_previous_session(dir).await.unwrap();
+        assert!(!dir.join(PREVIOUS_SESSION).exists());
+        assert!(!dir.join(PREVIOUS_STORE).exists());
+    }
+
+    /// The app is closed while the logout waits for the homeserver.
+    #[tokio::test]
+    async fn an_interrupted_logout_brings_no_session_back() {
+        let dir = saved_session_dir();
+        let dir = dir.path();
+        set_aside_session(dir).await.unwrap();
+        std::fs::write(dir.join("session.json"), "new").unwrap();
+        std::fs::create_dir(dir.join("store")).unwrap();
+        forget_session(dir).await.unwrap();
+
+        // The next start.
+        recover_previous_session(dir).await.unwrap();
+        assert!(!dir.join("session.json").exists());
+        finish_interrupted_logout(dir).await.unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_store_with_a_session_file_is_not_an_interrupted_logout() {
+        let dir = saved_session_dir();
+        finish_interrupted_logout(dir.path()).await.unwrap();
+        assert_old_session_is_back(dir.path());
+    }
+
+    // A read-only directory: its files can be emptied but not removed.
+    #[tokio::test]
+    async fn session_data_that_cannot_be_deleted_is_reported() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let base = saved_session_dir();
+        let dir = base.path();
+        if std::fs::metadata(dir).unwrap().uid() == 0 {
+            return; // root ignores the mode
+        }
+        std::fs::write(dir.join(PREVIOUS_SESSION), "earlier").unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let cleared = clear_session_in(dir).await;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let error = cleared.unwrap_err().to_string();
+        assert!(error.contains("store"), "{error}");
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), b"");
+        assert_eq!(std::fs::read(dir.join(PREVIOUS_SESSION)).unwrap(), b"");
+        // The next start tries again.
+        finish_interrupted_logout(dir).await.unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_logout_reports_what_did_not_happen() {
+        let failed = || Err(std::io::Error::other("/data/store: denied"));
+        assert_eq!(logout_warning(true, &Ok(())), None);
+        let server = logout_warning(false, &Ok(())).unwrap();
+        assert!(server.contains("may still be active") && !server.contains("this device. "));
+        let local = logout_warning(true, &failed()).unwrap();
+        assert!(local.contains("/data/store") && !local.contains("homeserver"));
+        let both = logout_warning(false, &failed()).unwrap();
+        assert!(both.contains("may still be active") && both.contains("/data/store"));
+    }
+
+    /// The whole path through the worker: the restore fails without the
+    /// server rejecting the token, then the user mistypes the password.
+    async fn a_failed_login_keeps_the_saved_session() {
+        let server = MockServer::start().await;
+        Mock::given(path("/_matrix/client/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"versions":["v1.11"]})))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"/login$"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode":"M_FORBIDDEN","error":"wrong password"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        // Refused locally (plain HTTP), so no network is involved.
+        let saved = serde_json::to_vec(&json!({
+            "homeserver_url": "http://matrix.invalid", "device_id": "OLD",
+            "user_id": "@test:matrix.invalid", "access_token": "old", "refresh_token": null
+        }))
+        .unwrap();
+        let dir = private_data_dir().unwrap();
+        let keys = dir.join("store/keys");
+        std::fs::create_dir(dir.join("store")).unwrap();
+        std::fs::write(dir.join("session.json"), &saved).unwrap();
+        std::fs::write(&keys, "old keys").unwrap();
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = tokio::spawn(matrix_worker_task(rx));
+        tx.send(MatrixRequest::Login {
+            homeserver_url: server.uri(),
+            username: "test".into(),
+            password: "mistyped".into(),
+        })
+        .unwrap();
+        drop(tx);
+        worker.await.unwrap();
+
+        server.verify().await;
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), saved);
+        assert_eq!(std::fs::read(&keys).unwrap(), b"old keys");
+
+        clear_session().await.unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    /// The login succeeds but its session cannot be written: the earlier
+    /// one has to survive and come back.
+    async fn an_unsaved_login_keeps_the_earlier_session() {
+        let dir = private_data_dir().unwrap();
+        std::fs::create_dir(dir.join("store")).unwrap();
+        std::fs::write(dir.join("session.json"), "old").unwrap();
+        std::fs::write(dir.join("store/keys"), "old keys").unwrap();
+
+        let server = MockServer::start().await;
+        Mock::given(path("/_matrix/client/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"versions":["v1.11"]})))
+            .mount(&server)
+            .await;
+        // A non-empty directory in the file's place, appearing only after
+        // the old session was set aside, makes every save fail.
+        let blocker = dir.join("session.json");
+        let blocked = blocker.clone();
+        Mock::given(method("POST"))
+            .and(path_regex(r"/login$"))
+            .respond_with(move |_: &wiremock::Request| {
+                std::fs::create_dir_all(blocked.join("x")).unwrap();
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "user_id": "@test:localhost", "device_id": "NEW", "access_token": "new"
+                }))
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = tokio::spawn(matrix_worker_task(rx));
+        tx.send(MatrixRequest::Login {
+            homeserver_url: server.uri(),
+            username: "test".into(),
+            password: "test".into(),
+        })
+        .unwrap();
+        drop(tx);
+        worker.await.unwrap();
+        server.verify().await;
+
+        assert!(dir.join(PREVIOUS_SESSION).exists());
+        std::fs::remove_dir_all(&blocker).unwrap();
+        recover_previous_session(&dir).await.unwrap();
+        assert_old_session_is_back(&dir);
+        clear_session().await.unwrap();
+    }
+
+    async fn an_unreachable_homeserver_can_be_retried(cx: &mut Cx, posted: &Mutex<Vec<String>>) {
+        let mut take = || {
+            cx.handle_action_receiver();
+            std::mem::take(&mut *posted.lock().unwrap())
+        };
+        take();
+
+        // A port with nothing listening on it until the "server comes back".
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let saved = serde_json::to_vec(&json!({
+            "homeserver_url": format!("http://{address}"), "device_id": "TEST",
+            "user_id": "@test:localhost", "access_token": "access", "refresh_token": null
+        }))
+        .unwrap();
+        let dir = private_data_dir().unwrap();
+        std::fs::write(dir.join("session.json"), &saved).unwrap();
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = tokio::spawn(matrix_worker_task(rx));
+        drop(tx);
+        worker.await.unwrap();
+        let actions = take();
+        assert!(
+            matches!(&actions[..], [only] if only.starts_with("failed: ")),
+            "{actions:?}"
+        );
+        assert!(current_client().is_none());
+        assert_eq!(std::fs::read(dir.join("session.json")).unwrap(), saved);
+        assert!(dir.join("store").exists());
+
+        let server = MockServer::builder()
+            .listener(std::net::TcpListener::bind(address).unwrap())
+            .start()
+            .await;
+        Mock::given(path("/_matrix/client/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"versions":["v1.11"]})))
+            .mount(&server)
+            .await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        // The startup attempt succeeds here, so fail it first to make the
+        // request itself do the restoring.
+        std::fs::rename(dir.join("session.json"), dir.join("aside")).unwrap();
+        std::fs::rename(dir.join("store"), dir.join("aside-store")).unwrap();
+        let worker = tokio::spawn(matrix_worker_task(rx));
+        while take() != ["not logged in"] {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        std::fs::rename(dir.join("aside-store"), dir.join("store")).unwrap();
+        std::fs::rename(dir.join("aside"), dir.join("session.json")).unwrap();
+        tx.send(MatrixRequest::RetryRestore).unwrap();
+        drop(tx);
+        worker.await.unwrap();
+        assert_eq!(take(), ["success"]);
+
+        // A restore makes no authenticated request, so a mock server cannot
+        // provoke a rejection: hand the verdict in directly.
+        report_restore_error(true, &"M_UNKNOWN_TOKEN").await;
+        assert_eq!(take(), ["not logged in"]);
+        assert!(!dir.join("session.json").exists());
+        assert!(!dir.join("store").exists());
+        clear_session().await.unwrap();
+    }
+
+    /// Leaves a file where the data directory belongs, so it runs last.
+    async fn no_login_without_a_private_directory() {
+        let dir = app_data_dir().unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::write(&dir, "").unwrap();
+        let server = MockServer::start().await;
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = tokio::spawn(matrix_worker_task(rx));
+        tx.send(MatrixRequest::Login {
+            homeserver_url: server.uri(),
+            username: "test".into(),
+            password: "secret".into(),
+        })
+        .unwrap();
+        drop(tx);
+        worker.await.unwrap();
+
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert!(current_client().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_retried_login_first_finishes_a_broken_recovery() {
+        let dir = saved_session_dir();
+        let dir = dir.path();
+        std::fs::rename(dir.join("session.json"), dir.join(PREVIOUS_SESSION)).unwrap();
+        set_aside_session(dir).await.unwrap();
+        recover_previous_session(dir).await.unwrap();
+        assert_old_session_is_back(dir);
+    }
+
+    async fn lifecycle(logout_status: u16) {
+        let server = MockServer::start().await;
+        Mock::given(path("/_matrix/client/versions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"versions":["v1.11","v1.16"]})),
+            )
+            .mount(&server)
+            .await;
+        let login = json!({
+            "user_id": "@test:localhost",
+            "device_id": "TEST",
+            "access_token": "access1",
+            "refresh_token": "refresh1"
+        });
+        Mock::given(method("POST"))
+            .and(path_regex(r"/login$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(login))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path_regex(r"/logout$"))
+            .and(header("authorization", "Bearer access3"))
+            .respond_with(ResponseTemplate::new(logout_status).set_body_json(
+                if logout_status == 200 {
+                    json!({})
+                } else {
+                    json!({"errcode":"M_FORBIDDEN","error":"refused"})
+                },
+            ))
+            .expect(1..)
+            .mount(&server)
+            .await;
+        let dir = app_data_dir().unwrap();
+        for n in 1..=2 {
+            Mock::given(method("GET"))
+                .and(path_regex(r"/profile/"))
+                .and(header(
+                    "authorization",
+                    format!("Bearer access{n}").as_str(),
+                ))
+                .respond_with(
+                    ResponseTemplate::new(401)
+                        .set_body_json(json!({"errcode":"M_UNKNOWN_TOKEN","error":"expired"})),
+                )
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            let next_access = format!("access{}", n + 1);
+            let tokens = json!({
+                "access_token": next_access,
+                "refresh_token": format!("refresh{}", n + 1)
+            });
+            Mock::given(method("POST"))
+                .and(path_regex(r"/refresh$"))
+                .and(body_partial_json(
+                    json!({"refresh_token": format!("refresh{n}")}),
+                ))
+                .respond_with(ResponseTemplate::new(200).set_body_json(tokens))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let _retry = Mock::given(method("GET"))
+                .and(path_regex(r"/profile/"))
+                .and(header(
+                    "authorization",
+                    format!("Bearer {next_access}").as_str(),
+                ))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"displayname": "Test"})),
+                )
+                .expect(1)
+                .mount_as_scoped(&server)
+                .await;
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let worker = tokio::spawn(matrix_worker_task(rx));
+            if n == 1 {
+                tx.send(MatrixRequest::Login {
+                    homeserver_url: server.uri(),
+                    username: "test".into(),
+                    password: "test".into(),
+                })
+                .unwrap();
+            }
+            tx.send(MatrixRequest::FetchAccountDisplayName).unwrap();
+            loop {
+                if let Some(saved) = load_session(&dir).await
+                    && saved.access_token == format!("access{}", n + 1)
+                {
+                    assert_eq!(saved.refresh_token, Some(format!("refresh{}", n + 1)));
+                    assert_eq!(saved.device_id.as_str(), "TEST");
+                    assert_eq!(saved.user_id.as_str(), "@test:localhost");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            if n == 2 {
+                // As left by a login over a kept session that could not
+                // be saved: logging out must not bring that one back.
+                std::fs::write(dir.join(PREVIOUS_SESSION), "earlier").unwrap();
+                std::fs::create_dir(dir.join(PREVIOUS_STORE)).unwrap();
+                if logout_status == 500 {
+                    tx.send(MatrixRequest::Logout).unwrap();
+                } else {
+                    // Directly, to see what the user is told.
+                    assert_eq!(log_out().await.is_none(), logout_status == 200);
+                }
+            }
+            drop(tx);
+            worker.await.unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(current_client().is_none());
+        server.verify().await;
     }
 }

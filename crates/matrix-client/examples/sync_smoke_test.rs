@@ -36,11 +36,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let password = std::env::var("MATRIX_TEST_PASSWORD")
         .expect("MATRIX_TEST_PASSWORD must be set (not hardcoded, not written to a file)");
 
-    let store_path = std::env::temp_dir().join("matrix-client-sync-smoke-test");
-    std::fs::create_dir_all(&store_path)?;
+    // Private and randomly named: the store holds this device's E2EE keys,
+    // and is removed when the guard drops.
+    let mut store_dir = tempfile::Builder::new();
+    #[cfg(unix)]
+    store_dir.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let store_dir = store_dir.tempdir()?;
+    let store_path = store_dir.path();
 
     println!("Logging in as {username} against {homeserver}...");
-    let client = MatrixClient::login(&homeserver, &username, &password, &store_path).await?;
+    let client = MatrixClient::login(&homeserver, &username, &password, store_path).await?;
 
     let session = client
         .session()
@@ -89,6 +94,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    client.stop_sync().await;
+    // A real logout: every run logs in as a new device, which would
+    // otherwise pile up on the account with a live token each.
+    client.logout().await?;
     Ok(())
 }

@@ -17,28 +17,15 @@ targets = [
 # upstream, so this check now simply runs against the RustSec advisory
 # database with no severity knobs beyond `ignore`.
 #
-# RUSTSEC-2026-0319 is transitive-only, pulled in directly by `matrix-sdk`
-# 0.19.1 itself (matrix-sdk -> anymap2), not a dependency we chose. The
-# advisory states no safe upgrade exists. Re-check on every `matrix-sdk`
-# version bump in `crates/matrix-client/Cargo.toml`.
+# Only "unmaintained" notices are listed: none describes a vulnerability,
+# and none has a fixed version to move to. Never add a real vulnerability
+# here without naming why this app cannot be reached by it. Re-check on
+# every `matrix-sdk` or Makepad version bump (last: 2026-12-22, when the
+# 0.20.1 upgrade closed RUSTSEC-2026-0459 and removed `anymap2`).
 ignore = [
-    { id = "RUSTSEC-2026-0319", reason = "transitive via matrix-sdk(0.19.1)->anymap2; unmaintained, no safe upgrade available upstream" },
-    # RUSTSEC-2026-0459 / CVE-2026-119375: uninitialized page-cache memory
-    # disclosure when opening a DB + sibling -wal pair with mismatched page
-    # sizes, affecting SQLite bundled by `libsqlite3-sys` <0.39.0. Pulled in
-    # via `matrix-sdk/bundled-sqlite` -> `matrix-sdk-sqlite` 0.19.1, which
-    # hard-pins `rusqlite = "0.40.2"` (bundles libsqlite3-sys 0.38.2) — no
-    # upgrade possible without matrix-sdk-sqlite itself bumping past
-    # rusqlite 0.40.x upstream. `bundled-sqlite` (vs. the plain `sqlite`
-    # feature, which links the system lib via pkg-config) is required for
-    # Windows builds: there's no system sqlite3.lib to find there, verified
-    # via a real `flutter build windows` LNK1181 failure, 2026-11-10.
-    # Exposure here is low: the only sqlite files this app ever opens are
-    # its own local matrix-sdk store at a fixed, user-owned path — never an
-    # externally supplied/untrusted DB+WAL pair, which is what the
-    # advisory's attack vector requires. Re-check on every `matrix-sdk`
-    # version bump in `crates/matrix-client/Cargo.toml`.
-    { id = "RUSTSEC-2026-0459", reason = "transitive via matrix-sdk(0.19.1)/bundled-sqlite->matrix-sdk-sqlite->rusqlite 0.40.2 (hard-pinned upstream, no safe upgrade); exposure limited to this app's own local, non-attacker-supplied sqlite store" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained; used for local message times and by matrix-sdk-ui" },
+    { id = "RUSTSEC-2025-0057", reason = "fxhash: unmaintained; transitive via makepad" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained; transitive via makepad" },
 ]
 
 [licenses]
@@ -76,6 +63,9 @@ ignore = true
 multiple-versions = "warn"
 # Verified default from `cargo deny init` (0.20.2): "allow".
 wildcards = "deny"
+# `matrix-client = { path = ... }` in the unpublished UI crate has no
+# version and counts as a wildcard; registry dependencies still may not.
+allow-wildcard-paths = true
 deny = [
     # OpenSSL has repeatedly been the source of build and supply-chain
     # pain on Windows/Android cross builds; rustls-based stacks only.

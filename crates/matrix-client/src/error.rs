@@ -17,6 +17,11 @@ pub enum ClientError {
     /// discovery, opening the sqlite store, etc.).
     #[error("failed to build client: {0}")]
     ClientBuild(#[from] matrix_sdk::ClientBuildError),
+    /// The homeserver would be reached over plain HTTP, which would put
+    /// the password and the access token on the network in the clear.
+    /// Only a loopback address is exempt (local test servers).
+    #[error("refusing an unencrypted connection to {0}: use an https:// homeserver address")]
+    InsecureHomeserver(String),
     /// Failed to read from the local `matrix-sdk-sqlite` store.
     #[error("store error: {0}")]
     Store(#[from] matrix_sdk::StoreError),
@@ -130,12 +135,10 @@ mod tests {
         // transient 502, whose non-Matrix body fails to deserialize. That is
         // a discovery failure, not the server rejecting the session, and it
         // must never justify wiping the saved session.
-        let body_error =
-            serde_json::from_str::<serde_json::Value>("<html>502 Bad Gateway</html>")
-                .expect_err("an HTML error page is not JSON");
+        let body_error = serde_json::from_str::<serde_json::Value>("<html>502 Bad Gateway</html>")
+            .expect_err("an HTML error page is not JSON");
         let discovery = FromHttpResponseError::Deserialization(body_error.into());
-        let error =
-            ClientError::ClientBuild(ClientBuildError::AutoDiscovery(Box::new(discovery)));
+        let error = ClientError::ClientBuild(ClientBuildError::AutoDiscovery(Box::new(discovery)));
 
         assert!(!error.is_auth_rejection());
     }

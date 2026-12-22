@@ -44,3 +44,8 @@ rustc-ice-*.txt
 
 # Timestamped backup copies left beside a source file during a UI pass.
 **/*.bak-*
+
+# Local build artifacts and generated graph, too big for history
+/reports/windows-build-*/
+/graphify-out/
+/target/

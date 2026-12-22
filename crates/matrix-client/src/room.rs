@@ -400,9 +400,7 @@ mod tests {
                             .add_state_event(factory.create(user_id, RoomVersionId::V1)),
                     )
                     .add_global_account_data(
-                        factory
-                            .direct()
-                            .add_user(other_user.to_owned().into(), dm_room_id),
+                        factory.direct().add_user(other_user.to_owned(), dm_room_id),
                     );
             })
             .await;
@@ -522,9 +520,7 @@ mod tests {
                             .add_state_event(factory.create(user_id, RoomVersionId::V1)),
                     )
                     .add_global_account_data(
-                        factory
-                            .direct()
-                            .add_user(other_user.to_owned().into(), dm_room_id),
+                        factory.direct().add_user(other_user.to_owned(), dm_room_id),
                     );
             })
             .await;

@@ -1,6 +1,6 @@
-//! Design tokens, ported from `design/style.css`'s `:root` (the owner's
-//! own Cinny-based mockup — real values, not approximations) and from
-//! the retired `flutter/lib/theme.dart` that previously held them.
+//! Design tokens, ported from `design/style.css`'s `html[data-theme="mint"]`
+//! block (the owner's own Cinny-based mockup — real values, not approximations)
+//! and from the retired `flutter/lib/theme.dart` that previously held them.
 //!
 //! Two faces, because Makepad needs both:
 //!
@@ -19,40 +19,38 @@ use makepad_widgets::*;
 
 live_design! {
     // Base surface the whole app sits on, and text on top of it.
-    pub COLOR_BG_CONTAINER = #1A1A1A
-    pub COLOR_BG_CONTAINER_HOVER = #262626
-    pub COLOR_BG_CONTAINER_ACTIVE = #333333
-    pub COLOR_BG_CONTAINER_LINE = #404040
-    pub COLOR_ON_CONTAINER = #F2F2F2
-    // 60% / 38% of `COLOR_ON_CONTAINER`, matching the mockup's
-    // `rgba(242,242,242,0.6)` / `0.38` — written as explicit alpha
-    // rather than a computed one, since the DSL has no arithmetic.
-    pub COLOR_ON_CONTAINER_DIM = #F2F2F299
-    pub COLOR_ON_CONTAINER_FAINT = #F2F2F261
+    pub COLOR_BG_CONTAINER = #101518
+    pub COLOR_BG_CONTAINER_HOVER = #1B2429
+    pub COLOR_BG_CONTAINER_ACTIVE = #243338
+    pub COLOR_BG_CONTAINER_LINE = #3A474E
+    pub COLOR_ON_CONTAINER = #E8EEF1
+    // Solid mint-palette colours for dimmer text on the container.
+    pub COLOR_ON_CONTAINER_DIM = #9CAEB7
+    pub COLOR_ON_CONTAINER_FAINT = #7E929C
 
     // Raised panels: the room list and the member drawer.
-    pub COLOR_SURFACE_CONTAINER = #262626
-    pub COLOR_SURFACE_CONTAINER_HOVER = #333333
-    pub COLOR_SURFACE_CONTAINER_ACTIVE = #404040
-    pub COLOR_SURFACE_CONTAINER_LINE = #4D4D4D
+    pub COLOR_SURFACE_CONTAINER = #171D21
+    pub COLOR_SURFACE_CONTAINER_HOVER = #212C32
+    pub COLOR_SURFACE_CONTAINER_ACTIVE = #28343A
+    pub COLOR_SURFACE_CONTAINER_LINE = #414F57
 
     // Inputs and other inset controls.
-    pub COLOR_SURFACE_VARIANT_CONTAINER = #333333
-    pub COLOR_SURFACE_VARIANT_LINE = #595959
+    pub COLOR_SURFACE_VARIANT_CONTAINER = #222D33
+    pub COLOR_SURFACE_VARIANT_LINE = #4A5A64
 
-    pub COLOR_PRIMARY_MAIN = #BDB6EC
-    pub COLOR_PRIMARY_CONTAINER = #413C65
-    pub COLOR_PRIMARY_ON_CONTAINER = #E3E1F7
+    pub COLOR_PRIMARY_MAIN = #5DE4C7
+    pub COLOR_PRIMARY_CONTAINER = #183F39
+    pub COLOR_PRIMARY_ON_CONTAINER = #A2F5E3
 
-    pub COLOR_SECONDARY_CONTAINER = #404040
-    pub COLOR_SECONDARY_ON_CONTAINER = #F2F2F2
+    pub COLOR_SECONDARY_CONTAINER = #2A373E
+    pub COLOR_SECONDARY_ON_CONTAINER = #DCE7EC
 
-    pub COLOR_CRITICAL_MAIN = #E69D9D
-    pub COLOR_CRITICAL_CONTAINER = #602929
+    pub COLOR_CRITICAL_MAIN = #FF858F
+    pub COLOR_CRITICAL_CONTAINER = #49252C
 
-    pub COLOR_SUCCESS_MAIN = #85E0BA
+    pub COLOR_SUCCESS_MAIN = #94DE89
 
-    // Layout metrics, from the same `:root` block: `--rail-w`,
+    // Layout metrics, from `design/style.css`'s `:root` block: `--rail-w`,
     // `--lobby-w`, `--members-w`, `--header-h`. The three-pane widths
     // the 0.1.0 layout is specified in.
     pub RAIL_WIDTH = 66.0
@@ -110,6 +108,20 @@ pub const LOBBY_MIN_WIDTH: f64 = 220.0;
 /// budget in `home_screen.rs` counts one per pane boundary.
 pub const PANE_SEPARATOR_WIDTH: f64 = 1.0;
 
+/// Pixels one wheel notch moves a list.
+///
+/// Makepad's X11 backend does not report a wheel distance worth using.
+/// `xlib_app.rs` builds one from the gap since the previous notch --
+/// `1200.0 * (0.2 - 2.0 * dt).max(0.01)` -- under a comment that calls
+/// it "a completely arbitrary scroll acceleration curve". It collapses
+/// to its 0.01 floor at a 100ms gap, so notches 60ms apart move 96px
+/// and notches 100ms apart move 12px: an eightfold change in speed from
+/// a wheel turned at one rate, which is exactly how it read on screen
+/// (reported 2026-12-16). `HomeScreen::handle_event` therefore throws
+/// the reported distance away and moves this far per notch instead,
+/// taking only the sign.
+pub const WHEEL_STEP: f64 = 60.0;
+
 /// Height one space occupies in the rail's list: the `RAIL_AVATAR_SIZE`
 /// circle plus the `RAIL_ITEM_SPACING` margin each item carries. Needed
 /// in Rust because the rail sizes its space list to its contents — the
@@ -143,23 +155,23 @@ pub const RAIL_SPACES_SLACK: f64 = 2.0;
 /// colour. Written twice for the same reason the metrics above are: a
 /// DSL constant cannot be read from Rust, and the hover colours are
 /// chosen per event rather than declared.
-pub const COLOR_SURFACE_CONTAINER: u32 = 0x2626_26FF;
+pub const COLOR_SURFACE_CONTAINER: u32 = 0x171D_21FF;
 /// See [`COLOR_SURFACE_CONTAINER`].
-pub const COLOR_SURFACE_CONTAINER_HOVER: u32 = 0x3333_33FF;
+pub const COLOR_SURFACE_CONTAINER_HOVER: u32 = 0x212C_32FF;
 /// See [`COLOR_SURFACE_CONTAINER`].
-pub const COLOR_ON_CONTAINER: u32 = 0xF2F2_F2FF;
-/// See [`COLOR_SURFACE_CONTAINER`]. `0x99` is the mockup's `0.6` alpha.
-pub const COLOR_ON_CONTAINER_DIM: u32 = 0xF2F2_F299;
+pub const COLOR_ON_CONTAINER: u32 = 0xE8EE_F1FF;
+/// See [`COLOR_SURFACE_CONTAINER`].
+pub const COLOR_ON_CONTAINER_DIM: u32 = 0x9CAE_B7FF;
 
 /// Rust mirrors of the colours the rail's active tab swaps: the
 /// mockup's `.rail-item.is-active` fills its circle, turns its icon
 /// `--primary-main` and shows a bar at the rail's edge, and which tab
 /// is active is known only at run time.
-pub const COLOR_BG_CONTAINER: u32 = 0x1A1A_1AFF;
+pub const COLOR_BG_CONTAINER: u32 = 0x1015_18FF;
 /// See [`COLOR_BG_CONTAINER`].
-pub const COLOR_BG_CONTAINER_HOVER: u32 = 0x2626_26FF;
+pub const COLOR_BG_CONTAINER_HOVER: u32 = 0x1B24_29FF;
 /// See [`COLOR_BG_CONTAINER`].
-pub const COLOR_PRIMARY_MAIN: u32 = 0xBDB6_ECFF;
+pub const COLOR_PRIMARY_MAIN: u32 = 0x5DE4_C7FF;
 /// See [`COLOR_BG_CONTAINER`]. Alpha zero: the marker keeps its place
 /// in the row while showing nothing, so the circle beside it does not
 /// move when the active tab changes.
@@ -169,14 +181,14 @@ pub const COLOR_TRANSPARENT: u32 = 0x0000_0000;
 /// order, as packed `0xRRGGBBAA`. Chosen per user by
 /// [`color_for_mxid`].
 pub const MX_USER_COLORS: [u32; 8] = [
-    0x80BFFFFF, // hsl(208, 100%, 75%)
-    0xFF80FFFF, // hsl(301, 100%, 80%)
-    0x66FFC2FF, // hsl(163, 100%, 70%)
-    0xFF80ADFF, // hsl(343, 100%, 75%)
-    0xFFA366FF, // hsl(24, 100%, 70%)
-    0x33FFF0FF, // hsl(181, 100%, 60%)
-    0xA3A6FFFF, // hsl(243, 100%, 80%)
-    0xC2FF80FF, // hsl(94, 100%, 80%)
+    0x8BBF_F5FF, // голубой
+    0xD5A1_E8FF, // сиреневый
+    0xE0C8_79FF, // золотой
+    0xEF98_AEFF, // розовый
+    0xE9B1_84FF, // персиковый
+    0x8FD3_A0FF, // зелёный
+    0xAAA5_F0FF, // лавандовый
+    0xBDD9_8BFF, // салатовый
 ];
 
 /// `design/script.js`'s `hashCode()`, reproduced exactly.

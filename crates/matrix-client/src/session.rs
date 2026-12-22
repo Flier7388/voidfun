@@ -17,7 +17,11 @@ use crate::error::ClientError;
 /// `matrix-sdk`'s own [`MatrixSession`], confirmed against real production
 /// usage in `iamb`'s and `robrix`'s session-persistence code (both store
 /// the same flat fields rather than serializing `AuthSession` directly).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// `Debug` is written by hand and redacts both tokens: this type travels
+/// inside other `Debug` types (the UI's `LoginAction`), so a derived impl
+/// would put a live bearer token into the first log line that prints one.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
     /// The homeserver URL this session was established against.
     pub homeserver_url: String,
@@ -29,6 +33,21 @@ pub struct Session {
     pub access_token: String,
     /// The current refresh token, if the homeserver issued one.
     pub refresh_token: Option<String>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("homeserver_url", &self.homeserver_url)
+            .field("user_id", &self.user_id)
+            .field("device_id", &self.device_id)
+            .field("access_token", &"[redacted]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[redacted]"),
+            )
+            .finish()
+    }
 }
 
 impl Session {
@@ -60,5 +79,29 @@ impl Session {
                 refresh_token: self.refresh_token,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::{owned_device_id, owned_user_id};
+
+    use super::Session;
+
+    #[test]
+    fn debug_output_never_contains_the_tokens() {
+        let session = Session {
+            homeserver_url: "https://example.org".to_owned(),
+            user_id: owned_user_id!("@test:example.org"),
+            device_id: owned_device_id!("DEVICEID"),
+            access_token: "syt_access".to_owned(),
+            refresh_token: Some("syr_refresh".to_owned()),
+        };
+
+        let output = format!("{session:?}");
+
+        assert!(!output.contains("syt_access"), "{output}");
+        assert!(!output.contains("syr_refresh"), "{output}");
+        assert!(output.contains("@test:example.org"), "{output}");
     }
 }

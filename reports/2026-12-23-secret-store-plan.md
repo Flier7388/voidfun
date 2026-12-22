@@ -1,4 +1,4 @@
-# План: защищённое хранение секретов (Linux и Windows), редакция 6
+# План: защищённое хранение секретов (Linux и Windows), редакция 7
 
 Статус: только план, код не менялся, ждёт подтверждения.
 Номера строк даны по коду на момент плана.
@@ -33,20 +33,34 @@
 `migrating`, `logout_pending`. Метка `logout_pending` — значение этого поля;
 рядом с ней `server_logout` — итог выхода на сервере (п. 3).
 
-Отсутствие или пустота `active`/`profile.json`, недоступное хранилище — не
-выход: ничего не удаляется. Профиль восстанавливается по папке и записи
-токенов (в ней также сервер, user_id, device_id и шифрование базы).
+Сведения о профиле (сервер, user_id, device_id, шифрование базы) хранятся
+**только в `profile.json`**; в записи токенов — только токены. Отсутствие или
+пустота `active`/`profile.json`, недоступное хранилище — не выход: ничего не
+удаляется. Без `active` профиль выбирается по «Порядку запуска». С пропавшим или
+испорченным `profile.json` папка показывается как повреждённый профиль: база не
+открывается, удалить её можно только с подтверждением, вход создаёт новый.
+
+`revoked` значит «не рабочий, сохраняется»: сессию отозвал сервер или у профиля
+нет базы либо токенов.
+
+### Почему не расширить `session.json`
+
+Он описывает одну сессию и одну папку `store/`. Нужно другое: имя базы и записи
+по случайному `profile_id` ещё до входа, сохранение старых баз вместо удаления,
+две базы рядом во время перехода. Этапы в `state` соответствуют строкам таблиц
+сбоев: по ним видно, с какого шага продолжать.
 
 ## Шифрование базы
 
 `store_encryption`: `key` или `none`. Пишется в `profile.json` при создании
-профиля и повторяется в записи токенов.
+профиля.
 
 - `none` (перенесённая старая база): открывается только **без** ключа,
   отсутствие `db-key` — норма.
 - `key`: открывается только с ключом из `db-key`; записи нет — ошибка, базу не
   открываем и не пересоздаём.
-- Признак неизвестен или источники расходятся: базу не открываем вовсе.
+- Признак неизвестен (`profile.json` пропал или не читается): базу не
+  открываем вовсе.
 
 **Старую базу с ключом не открываем никогда:** `matrix-sdk-sqlite` не откажет,
 а запишет в неё новый шифр, и прежние данные перестанут читаться. Новая
@@ -82,6 +96,25 @@
 | то же; рабочих несколько | спрашиваем, какой открыть (сервер, логин, `device_id`); выбор записываем в `active`; до выбора базы не открываем | `several_working_profiles_ask` |
 | то же; рабочих нет | экран входа | `non_working_profiles_are_not_opened` (`creating`, `revoked`, `logout_pending`) |
 | есть незаконченный выход | перенос не начинается; другой рабочий профиль открыть можно | `migration_blocked_while_logout_pending` |
+
+### Проверка перед восстановлением сессии
+
+С пустой или пропавшей базой SDK молча создал бы новую под старым `device_id` с
+новыми ключами. Поэтому до создания клиента для существующего профиля: файл
+`matrix-sdk-crypto.sqlite3` есть и не пуст, и в нём есть учётная запись с теми
+же `user_id` и `device_id` (`CryptoStore::load_account`). Пустые файлы с 0600
+заранее создаются только для новой базы. Та же проверка — при переносе, перед
+повторным входом на старую базу и перед переходом.
+
+| Что при запуске | Что делаем | Тест |
+|---|---|---|
+| токены есть, базы нет или файл пуст | клиент не создаём; профиль `revoked`, сообщаем; вход — новый профиль и новый `device_id` | `startup_missing_database_is_not_recreated` |
+| база есть, учётной записи нет или она другая | то же, файлы не трогаем | `startup_foreign_database_is_kept` |
+| базу не удалось прочитать (занята, ошибка диска) | состояние не меняем, повтор | `startup_unreadable_database_is_retried` |
+| записи токенов нет, база на месте | база цела; ввод пароля, вход на той же базе с тем же `device_id` | `startup_missing_token_record_keeps_database` |
+| хранилище заблокировано | просим разблокировать, ничего не меняем; можно временную сессию | `startup_locked_store_keeps_data` |
+| хранилище недоступно | объясняем; повтор или временная сессия | `startup_unavailable_store_offers_temporary_session` |
+| записи `db-key` нет у базы с `key` | базу не открываем и не пересоздаём | `missing_db_key_keeps_database` |
 
 ## Секреты в памяти, права, интерфейс, логи
 
@@ -318,11 +351,29 @@
 | 4. То же | сбой после | на старом месте нет, в профиле есть: шаг выполнен | `migration_crash_after_store_moved` |
 | 4. То же | база есть в обоих местах | ничего не перезаписываем, ошибка | `migration_two_databases_stops` |
 | 5. `active` и указатель | сбой | `session.json` ещё есть: доделываем | `migration_crash_after_activation` |
-| — | нет `session.json`, есть `.previous` и `store`, но нет `store.previous` (вход в старой версии оборвался) | `store` принадлежит `.previous` | `migration_interrupted_old_login_keeps_pairing` |
 | — | профиль без базы | со старым `device_id` пустую базу не создаём | `profile_without_database_gets_new_device` |
 | 6. Удалить `session.json` | не удалился | повтор; об оставшихся в файле токенах предупреждаем | `migration_undeletable_session_file_warns` |
 | — | `session.json` пуст или испорчен | база не удаляется: профиль `revoked`, `none`; файл оставляем | `migration_bad_session_file_keeps_database` |
 | — | база без `session.json` | профиль `revoked`, `none` | `migration_orphan_store_is_kept` |
+
+### Какая база чья
+
+Нынешняя версия при входе переименовывает сначала `session.json`, потом `store`,
+а при возврате — в обратном порядке, поэтому после обрыва имена не всегда
+совпадают. Пары определяются до шага 1 переноса и записываются в оба новых
+`profile.json`, чтобы после нового обрыва не вычислять их заново.
+
+| Что на диске | Пары | Тест |
+|---|---|---|
+| `session.json` + `store` (и, если есть, `.previous` + `store.previous`) | как названы | `migration_pairs_by_name` |
+| `.previous` + `store`, нет `session.json` и `store.previous` | `store` — база `.previous` | `migration_interrupted_old_login_keeps_pairing` |
+| `.previous` + `store.previous` + `store`, нет `session.json` (вход не закончен) | `.previous` — `store.previous`; `store` — профиль без сессии | `migration_half_made_login_store_is_kept` |
+| `session.json` + `.previous` + `store`, нет `store.previous` (обрыв между двумя переименованиями при удалении старой пары) | `store` — `session.json`; `.previous` — профиль без базы | `migration_previous_without_database` |
+
+Найденную пару подтверждает `load_account`: `user_id` и `device_id` базы
+совпадают с файлом сессии. Не совпали — базу и сессию переносим в разные
+профили `revoked`, ничего не удаляя
+(`migration_mismatched_pair_is_not_joined`).
 
 ## Переход со старой незашифрованной базы
 
@@ -391,8 +442,7 @@
 | Что | Тест |
 |---|---|
 | старая база не открывается с ключом | `unencrypted_store_is_never_opened_with_a_key` |
-| признак шифрования неизвестен или расходится | `unknown_encryption_opens_nothing` |
-| зашифрованная база без записи ключа | `missing_db_key_keeps_database` |
+| `profile.json` пропал или не читается | `unknown_encryption_opens_nothing` |
 | потерян `profile.json` или `active` | `lost_profile_files_are_not_a_logout` |
 | второй процесс | `second_process_cannot_take_the_lock` (настоящий дочерний процесс) |
 | права, `-wal`, `-shm` (Linux) | `data_files_are_owner_only` |
@@ -428,7 +478,8 @@
 `matrix-storage`: `Cargo.toml`, `lib.rs`, новые `src/secrets.rs`,
 `src/profiles.rs`, `tests/secret_service.rs`, `tests/system_store.rs`;
 `matrix-client`: `Cargo.toml`, `lib.rs`, `client.rs`, `session.rs`, `error.rs`,
-новый `src/keys.rs` (экспорт, опись, recovery, импорт),
+новый `src/keys.rs` (экспорт, опись, recovery, импорт, проверка учётной
+записи базы; прямые зависимости `matrix-sdk-sqlite`, `matrix-sdk-crypto`),
 `examples/sync_smoke_test.rs`; `matrix-ui`: `Cargo.toml`, `lib.rs`,
 `matrix_worker.rs`, `app_shell.rs`, `login_screen.rs`, `home_screen.rs`,
 `i18n/en.json`, `i18n/ru.json`; новый `tools/test-secrets.sh`; `nix/flake.nix`;

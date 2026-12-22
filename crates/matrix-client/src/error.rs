@@ -51,6 +51,16 @@ pub enum ClientError {
 }
 
 impl ClientError {
+    /// Whether the homeserver answered `M_FORBIDDEN`: a wrong password at
+    /// login, or an action the account may not take.
+    #[must_use]
+    pub fn is_forbidden(&self) -> bool {
+        let Self::Sdk(error) = self else {
+            return false;
+        };
+        matches!(error.client_api_error_kind(), Some(ErrorKind::Forbidden))
+    }
+
     /// Whether the homeserver itself rejected the user's session.
     ///
     /// Only a direct client-API error with the `M_UNKNOWN_TOKEN` or

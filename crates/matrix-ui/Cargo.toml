@@ -63,6 +63,8 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 tempfile = "3"
+# The OS interface language, for the "System" language choice.
+sys-locale = "0.3"
 
 [dev-dependencies]
 wiremock = "0.6"

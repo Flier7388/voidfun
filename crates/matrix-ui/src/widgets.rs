@@ -38,6 +38,20 @@ live_design! {
     use link::theme::*;
     use crate::theme::*;
 
+    // An icon whose quad lands on whole device pixels. `DrawIcon` snaps
+    // before the layout applies `align`, so a centred icon could end up
+    // half a pixel off and be resampled into a blur; snapping again in
+    // the vertex shader, after every shift, keeps the raster 1:1.
+    pub MxIcon = <Icon> {
+        draw_icon: {
+            fn vertex(self) -> vec4 {
+                let origin = self.rect_pos + self.view_shift
+                let snapped = floor(origin * self.dpi_factor + vec2(0.5, 0.5)) / self.dpi_factor
+                return self.clip_and_transform_vertex(snapped - self.view_shift, self.rect_size)
+            }
+        }
+    }
+
     // The app's standard button: flat, rounded, surface-coloured.
     pub MxButton = <Button> {
         padding: {left: 14.0, right: 14.0, top: 7.0, bottom: 7.0}

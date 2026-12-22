@@ -12,7 +12,12 @@
 
 use makepad_widgets::*;
 
-use crate::home_screen::HomeScreen;
+use crate::scale::UiScale;
+use crate::settings;
+
+use crate::home_screen::{HomeScreen, LanguageChanged};
+use crate::i18n::{self, tr};
+use crate::login_screen::LoginScreen;
 use crate::matrix_worker::{self, LoginAction, MatrixRequest, NotLoggedIn, RestoreFailed};
 
 live_design! {
@@ -70,7 +75,7 @@ live_design! {
                         show_bg: true
                         draw_bg: { color: (COLOR_BG_CONTAINER) }
 
-                        <Label> {
+                        offline_title = <Label> {
                             text: "No connection"
                             draw_text: {
                                 color: (COLOR_ON_CONTAINER)
@@ -124,6 +129,14 @@ pub struct App {
     /// login's first `LoginAction::Success` does kick them off again.
     #[rust]
     subscribed: bool,
+
+    /// The interface scale, applied to the window and the pointer.
+    #[rust]
+    scale: UiScale,
+
+    /// Whether the offline screen's restore attempt is running.
+    #[rust]
+    retrying: bool,
 }
 
 // Expands to `pub fn app_main()`. It stays inside this private module
@@ -155,13 +168,20 @@ impl LiveRegister for App {
 
 impl AppMain for App {
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        // Nothing below may see unscaled coordinates.
+        let translated = self.scale.translate(cx, event);
+        let event = translated.as_ref().unwrap_or(event);
         self.ui.handle_event(cx, event, &mut Scope::empty());
         self.match_event(cx, event);
     }
 }
 
 impl MatchEvent for App {
-    fn handle_startup(&mut self, _cx: &mut Cx) {
+    fn handle_startup(&mut self, cx: &mut Cx) {
+        // Before the worker starts, so its first error is already in the
+        // chosen language.
+        i18n::set_preference(&settings::get().language);
+        self.apply_language(cx);
         matrix_worker::start_matrix_tokio();
     }
 
@@ -235,6 +255,9 @@ impl MatchEvent for App {
             cx.action(NotLoggedIn);
         }
         for action in actions {
+            if action.downcast_ref::<LanguageChanged>().is_some() {
+                self.apply_language(cx);
+            }
             if let Some(RestoreFailed(error)) = action.downcast_ref::<RestoreFailed>() {
                 self.show_offline_screen(cx, error);
             }
@@ -270,6 +293,27 @@ impl MatchEvent for App {
 }
 
 impl App {
+    /// Retranslates every screen; `HomeScreen`'s own switch has already
+    /// done its part, and doing it again is harmless.
+    fn apply_language(&mut self, cx: &mut Cx) {
+        let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
+        if let Some(mut home_screen) = home_screen_ref.borrow_mut::<HomeScreen>() {
+            home_screen.apply_language(cx);
+        }
+        let login_screen_ref = self.ui.widget(id!(main_window.body.login_screen));
+        if let Some(mut login_screen) = login_screen_ref.borrow_mut::<LoginScreen>() {
+            login_screen.apply_language(cx);
+        }
+        self.ui
+            .label(id!(main_window.body.offline_screen.offline_title))
+            .set_text(cx, &tr("offline.title"));
+        self.ui
+            .button(id!(main_window.body.offline_screen.sign_in_button))
+            .set_text(cx, &tr("offline.sign_in"));
+        let retrying = self.retrying;
+        self.set_retrying(cx, retrying);
+    }
+
     /// Replaces `main.dart`'s `_tryRestore`/`onLoggedIn` switching
     /// `_stage` to `loggedIn`. Also kicks off the three client-level
     /// subscriptions and the sync loop -- Dart did this in
@@ -341,8 +385,16 @@ impl App {
         let button = self
             .ui
             .button(id!(main_window.body.offline_screen.retry_button));
+        self.retrying = retrying;
         button.set_enabled(cx, !retrying);
-        button.set_text(cx, if retrying { "Connecting..." } else { "Retry" });
+        button.set_text(
+            cx,
+            &tr(if retrying {
+                "offline.connecting"
+            } else {
+                "offline.retry"
+            }),
+        );
         self.ui
             .button(id!(main_window.body.offline_screen.sign_in_button))
             .set_enabled(cx, !retrying);

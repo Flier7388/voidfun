@@ -36,6 +36,7 @@
 
 use makepad_widgets::*;
 
+use crate::i18n::tr;
 use crate::matrix_worker::{self, LoginAction, MatrixRequest, NotLoggedIn};
 
 live_design! {
@@ -137,6 +138,22 @@ impl LoginScreen {
     /// could still edit the fields mid-request, and nothing stopped
     /// typing into them during the startup-restore window this pass
     /// added).
+    /// Rewrites the form's own strings in the current language.
+    pub fn apply_language(&mut self, cx: &mut Cx) {
+        self.view.label(id!(title)).set_text(cx, &tr("login.title"));
+        self.view
+            .text_input(id!(username_input))
+            .set_empty_text(cx, tr("login.username"));
+        self.view
+            .text_input(id!(password_input))
+            .set_empty_text(cx, tr("login.password"));
+        // An error shown before the switch is in the old language.
+        self.view.label(id!(error_label)).set_text(cx, "");
+        let busy = self.is_busy;
+        self.set_form_busy(cx, busy);
+        self.redraw(cx);
+    }
+
     fn set_form_busy(&mut self, cx: &mut Cx, busy: bool) {
         self.is_busy = busy;
         for input_id in [
@@ -148,7 +165,7 @@ impl LoginScreen {
         }
         let login_button = self.view.button(id!(login_button));
         login_button.set_enabled(cx, !busy);
-        login_button.set_text(cx, if busy { "Logging in..." } else { "Log in" });
+        login_button.set_text(cx, &tr(if busy { "login.busy" } else { "login.button" }));
     }
 }
 
@@ -175,7 +192,7 @@ impl WidgetMatchEvent for LoginScreen {
             let username = username_input.text();
             let password = password_input.text();
             if username.is_empty() || password.is_empty() {
-                error_label.set_text(cx, "Enter a username and password.");
+                error_label.set_text(cx, &tr("login.missing"));
                 self.redraw(cx);
                 return;
             }

@@ -46,8 +46,11 @@ pub use makepad_widgets;
 // documented regardless of what the lint can see.
 mod app_shell;
 mod home_screen;
+mod i18n;
 mod login_screen;
 mod matrix_worker;
+mod scale;
+mod settings;
 mod theme;
 mod widgets;
 

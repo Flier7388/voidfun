@@ -1,4 +1,4 @@
-# План: защищённое хранение секретов (Linux и Windows), редакция 8
+# План: защищённое хранение секретов (Linux и Windows), редакция 9
 
 Статус: только план, код не менялся, ждёт подтверждения.
 Номера строк даны по коду на момент плана.
@@ -40,8 +40,10 @@
 испорченным `profile.json` папка показывается как повреждённый профиль: база не
 открывается, удалить её можно только с подтверждением, вход создаёт новый.
 
-`revoked` значит «не рабочий, сохраняется»: сессию отозвал сервер или у профиля
-нет базы либо токенов.
+`revoked` значит «не рабочий, сохраняется»: сессию отозвал сервер, у профиля
+нет базы либо токенов, или при переносе его заменила более новая сессия (её
+токены ещё могут действовать, поэтому удаление профиля идёт с выходом на
+сервере).
 
 ### Почему не расширить `session.json`
 
@@ -214,17 +216,21 @@
 | Ответ | Что делаем | `server_logout` | Тест |
 |---|---|---|---|
 | выход принят | удаляем | `done` | `logout_success_records_result` |
-| access token истёк (`soft_logout: true`), есть refresh token | обновить, **сначала сохранить новую пару в хранилище**, затем повторить выход | по итогу повтора | `logout_refreshes_expired_token_first` |
-| сам `/logout` отвечает «токен неизвестен» (`M_UNKNOWN_TOKEN`, `soft_logout: false`) | сессии уже нет | `already_gone` | `logout_unknown_token_means_session_gone` |
+| `M_UNKNOWN_TOKEN` с **любым** `soft_logout`, есть refresh token, в этой попытке ещё не обновляли | обновить, **сначала сохранить новую пару в хранилище**, затем один раз повторить выход | по итогу повтора | `logout_refreshes_expired_token_first`, `logout_hard_unknown_token_tries_refresh_first` |
+| `M_UNKNOWN_TOKEN`, `soft_logout: false`, на только что обновлённый токен | сессии уже нет | `already_gone` | `logout_fresh_token_unknown_means_session_gone` |
+| `M_UNKNOWN_TOKEN`, `soft_logout: false`, refresh token нет | токен не менялся, сессии уже нет | `already_gone` | `logout_unknown_token_without_refresh_means_session_gone` |
+| `M_UNKNOWN_TOKEN`, `soft_logout: true`, на только что обновлённый токен | второй раз не обновляем, предупредить | `left_on_server` | `logout_refreshes_only_once` |
+| обновление не удалось из-за сети или ошибки сервера | как «нет сети» ниже | `left_on_server` | `logout_refresh_network_error_warns` |
 | сервер отклонил обновление токена | сессия могла остаться: предупредить | `left_on_server` | `logout_refused_refresh_is_not_session_gone` |
 | токенов профиля нет (перенесённая база без `session.json`, запись пропала) | запроса нет, предупредить | `left_on_server` | `old_profile_without_tokens_can_be_deleted` |
-| токен истёк, а обновить нечем (refresh token нет) | предупредить, что сессия осталась | `left_on_server` | `logout_expired_without_refresh_warns` |
+| `M_UNKNOWN_TOKEN`, `soft_logout: true`, refresh token нет | предупредить, что сессия осталась | `left_on_server` | `logout_expired_without_refresh_warns` |
 | нет сети, тайм-аут, ошибка сервера | предупредить, что сессия осталась; **записать это в метку**; продолжить удаление | `left_on_server` | `logout_offline_records_and_continues` |
 
 Клиент для выхода — без автоматического обновления: обновление вызываем сами и
-сохраняем пару до использования. Истёкший access token сервер тоже называет «неизвестным», отличие — только
-`soft_logout: true`. Поэтому сначала обновление, и лишь потом вывод, что сессии
-нет. В предупреждении называем `device_id`, чтобы сессию можно было завершить из
+сохраняем пару до использования. По одному `soft_logout: false` судить нельзя:
+если программа упала между обновлением и сохранением пары, прежний access token
+уже недействителен, а сессия жива. Поэтому с refresh token сначала обновление, и
+лишь потом вывод, что сессии нет. В предупреждении называем `device_id`, чтобы сессию можно было завершить из
 другого клиента. С `left_on_server` при следующих запусках на сервер больше не
 ходим, предупреждение повторяется вместе с итогом выхода.
 
@@ -256,7 +262,7 @@
 | записи метки | хранилище → выход на сервере → итог → удаление | `logout_crash_after_marker_retries_server` |
 | обновления токена, новая пара не сохранена | обновляет прежним refresh token; отклонён — `left_on_server`, предупреждаем | `logout_crash_after_refresh_before_save` |
 | сохранения новой пары | выход на сервере с новой парой | `logout_crash_after_refreshed_pair_saved` |
-| принятого сервером выхода, итог не записан | повторяет выход, получает «токен неизвестен» → `already_gone` | `logout_crash_before_result_recorded` |
+| принятого сервером выхода, итог не записан | повторяет выход, получает «токен неизвестен»; без refresh token → `already_gone`; с ним пробует обновить, отказ → `left_on_server` с предупреждением, что сессия **могла** остаться (по ответам сервера этот случай не отличить от потерянной новой пары) | `logout_crash_before_result_recorded` |
 | записи `server_logout` | на сервер не ходит, удаляет токены; при `left_on_server` повторяет предупреждение | `logout_crash_after_result_recorded` |
 | удаления части записей хранилища | удаляет остальные записи и файлы сессии | `logout_resume_missing_records_is_success` |
 | удаления записей, до файлов сессии | удаляет `session.json`, `.previous`, временные; перенос не запускается | `logout_crash_before_session_files_removed` |
@@ -284,7 +290,10 @@
 Признак берём из события SDK `SessionChange::UnknownToken` (сейчас
 `client.rs` его отбрасывает) и из ошибки обновления `HttpError::RefreshToken`:
 при автоматическом обновлении обычная проверка ошибки признака не видит
-(тест `refused_refresh_is_recognised_as_rejection`).
+(тест `refused_refresh_is_recognised_as_rejection`). При наличии refresh token
+таблица применяется только после отклонённого обновления: сам по себе
+`M_UNKNOWN_TOKEN` на прежний access token профиль в `revoked` не переводит
+(`hard_unknown_token_tries_refresh_before_revoked`).
 
 | Случай | Что дальше | Тест |
 |---|---|---|
@@ -336,7 +345,8 @@
 
 Токены проверяются в хранилище раньше, чем переезжает база. Открытых копий не
 делаем. `session.json.previous` со `store.previous` переносятся так же, в
-отдельный профиль.
+отдельный профиль; какой из двух станет рабочим — в «Какой профиль станет
+рабочим».
 
 | Шаг | Сбой | Что при следующем запуске | Тест |
 |---|---|---|---|
@@ -350,9 +360,9 @@
 | 4. `store/` переименован в профиль | ошибка переименования | база на старом месте, повтор | `migration_rename_failure_keeps_database` |
 | 4. То же | сбой после | на старом месте нет, в профиле есть: шаг выполнен | `migration_crash_after_store_moved` |
 | 4. То же | база есть в обоих местах | ничего не перезаписываем, ошибка | `migration_two_databases_stops` |
-| 5. `active` и указатель | сбой | `session.json` ещё есть: доделываем | `migration_crash_after_activation` |
+| 5. Итоговый `state`; для выбранного профиля ещё указатель `active` | сбой | `session.json` ещё есть: доделываем | `migration_crash_after_activation` |
 | — | профиль без базы | со старым `device_id` пустую базу не создаём | `profile_without_database_gets_new_device` |
-| 6. Удалить `session.json` | не удалился | повтор; об оставшихся в файле токенах предупреждаем | `migration_undeletable_session_file_warns` |
+| 6. Удалить исходный файл сессии (`session.json` или `.previous`) | не удалился | повтор; об оставшихся в файле токенах предупреждаем | `migration_undeletable_session_file_warns` |
 | — | `session.json` пуст или испорчен | база не удаляется: профиль `revoked`, `none`; файл оставляем | `migration_bad_session_file_keeps_database` |
 | — | база без `session.json` | профиль `revoked`, `none` | `migration_orphan_store_is_kept` |
 
@@ -374,6 +384,30 @@
 совпадают с файлом сессии. Не совпали — базу и сессию переносим в разные
 профили `revoked`, ничего не удаляя
 (`migration_mismatched_pair_is_not_joined`).
+
+### Какой профиль станет рабочим
+
+Рабочим становится **не больше одного** перенесённого профиля. Правило то же,
+что у нынешней версии: `session.json` новее, `.previous` нужен, только если
+новой сессии нет. Пара годится, если файл сессии читается и `load_account`
+подтвердил её базу. Базу не удалось прочитать (занята, ошибка диска) — выбор не
+делаем, перенос откладывается до повтора или следующего запуска.
+
+Выбор делается один раз, до шага 1, и записывается в `profile.json` каждого
+нового профиля (`migration_target`: `active` или `revoked`). После обрыва он
+читается оттуда, а не вычисляется заново. Первым переносится выбранный профиль.
+Указатель `active` пишет только он; остальные получают `revoked`, их токены и
+базы сохраняются.
+
+| Что нашлось | `active` и указатель | Остальные | Тест |
+|---|---|---|---|
+| обе пары годятся | `session.json` | `.previous` — `revoked` | `migration_current_session_wins_over_previous` |
+| годится только `session.json` | `session.json` | `revoked` | `migration_bad_previous_is_not_activated` |
+| `session.json` нет, испорчен или без своей базы; `.previous` годится | `.previous` | `revoked` | `migration_previous_becomes_active_without_current` |
+| не годится ни одна | никто, указатель не пишется, экран входа | `revoked` | `migration_no_usable_pair_shows_login` |
+| уже есть рабочий профиль нового формата (старые файлы появились позже) | прежний, указатель не меняется | все перенесённые — `revoked` | `migration_keeps_existing_active_profile` |
+| базу не удалось прочитать | выбора нет, файлы не тронуты; сообщаем, предлагаем повтор или временную сессию | — | `migration_unreadable_database_postpones_choice` |
+| обрыв между переносом двух профилей | по записанному `migration_target` | по нему же | `migration_crash_between_profiles_keeps_choice` |
 
 ## Переход со старой незашифрованной базы
 

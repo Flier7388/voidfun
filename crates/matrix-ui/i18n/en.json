@@ -73,7 +73,7 @@
   "utd.history": "history isn't available on this device",
   "utd.withheld_policy": "withheld: this device doesn't meet the sender's security requirements",
   "utd.withheld_sender": "withheld by the sender",
-  "utd.unknown": "unknown reason",
+  "utd.unknown": "no key available",
 
   "error.storage_unsafe": "Could not prepare private local storage, so logging in is not safe. ({error})",
   "error.storage": "Could not prepare private local storage. ({error})",

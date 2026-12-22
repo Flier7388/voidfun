@@ -102,6 +102,8 @@ pub const LOBBY_WIDTH: f64 = 290.0;
 pub const MEMBERS_WIDTH: f64 = 266.0;
 pub const TIMELINE_MIN_WIDTH: f64 = 360.0;
 pub const LOBBY_MIN_WIDTH: f64 = 220.0;
+/// Dragged narrower than this, the room list shuts.
+pub const LOBBY_SHUT_WIDTH: f64 = 110.0;
 /// Widest the room list can be dragged.
 pub const LOBBY_MAX_WIDTH: f64 = 520.0;
 /// Narrowest the People column can be dragged.

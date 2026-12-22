@@ -132,13 +132,6 @@ impl Widget for LoginScreen {
 }
 
 impl LoginScreen {
-    /// Toggles the whole form together -- the three inputs' `is_read_only`
-    /// and the button's `enabled`/label -- instead of the button alone,
-    /// which is all the first draft disabled (a manual login attempt
-    /// could still edit the fields mid-request, and nothing stopped
-    /// typing into them during the startup-restore window this pass
-    /// added).
-    /// Rewrites the form's own strings in the current language.
     pub fn apply_language(&mut self, cx: &mut Cx) {
         self.view.label(id!(title)).set_text(cx, &tr("login.title"));
         self.view
@@ -154,6 +147,13 @@ impl LoginScreen {
         self.redraw(cx);
     }
 
+    /// Toggles the whole form together -- the three inputs' `is_read_only`
+    /// and the button's `enabled`/label -- instead of the button alone,
+    /// which is all the first draft disabled (a manual login attempt
+    /// could still edit the fields mid-request, and nothing stopped
+    /// typing into them during the startup-restore window this pass
+    /// added).
+    /// Rewrites the form's own strings in the current language.
     fn set_form_busy(&mut self, cx: &mut Cx, busy: bool) {
         self.is_busy = busy;
         for input_id in [

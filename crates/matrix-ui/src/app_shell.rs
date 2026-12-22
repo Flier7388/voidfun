@@ -171,6 +171,13 @@ impl AppMain for App {
         // Nothing below may see unscaled coordinates.
         let translated = self.scale.translate(cx, event);
         let event = translated.as_ref().unwrap_or(event);
+        // Ctrl+0 puts the interface back to x1.00, whatever has the focus:
+        // at x0.20 the settings dialog can hardly be hit.
+        if matches!(event, Event::KeyDown(key) if key.modifiers.is_primary()
+            && matches!(key.key_code, KeyCode::Key0 | KeyCode::Numpad0))
+        {
+            self.reset_scale(cx);
+        }
         self.ui.handle_event(cx, event, &mut Scope::empty());
         self.match_event(cx, event);
     }
@@ -295,6 +302,15 @@ impl MatchEvent for App {
 impl App {
     /// Retranslates every screen; `HomeScreen`'s own switch has already
     /// done its part, and doing it again is harmless.
+    /// Goes through `HomeScreen`, which holds the copy of the preferences
+    /// it saves; the screen exists (hidden) before login too.
+    fn reset_scale(&mut self, cx: &mut Cx) {
+        let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
+        if let Some(mut home_screen) = home_screen_ref.borrow_mut::<HomeScreen>() {
+            home_screen.set_scale(cx, 1.0);
+        }
+    }
+
     fn apply_language(&mut self, cx: &mut Cx) {
         let home_screen_ref = self.ui.widget(id!(main_window.body.home_screen));
         if let Some(mut home_screen) = home_screen_ref.borrow_mut::<HomeScreen>() {

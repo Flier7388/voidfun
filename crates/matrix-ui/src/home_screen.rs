@@ -84,13 +84,14 @@ use crate::matrix_worker::{
     TimelineSnapshot,
 };
 use crate::theme::{
-    LOBBY_MAX_WIDTH, LOBBY_MIN_WIDTH, MEMBERS_MAX_WIDTH, MEMBERS_MIN_WIDTH, PANE_SEPARATOR_WIDTH,
+    LOBBY_MAX_WIDTH, LOBBY_MIN_WIDTH, LOBBY_SHUT_WIDTH, MEMBERS_MAX_WIDTH, MEMBERS_MIN_WIDTH, PANE_SEPARATOR_WIDTH,
     RAIL_WIDTH, SLIDER_KNOB, SPLITTER_GRAB, TIMELINE_MIN_WIDTH, WHEEL_STEP,
 };
 
 live_design! {
     use link::widgets::*;
     use link::theme::*;
+    use link::shaders::*;
     // This project's own tokens (`crates/matrix-ui/src/theme.rs`),
     // ported from `design/style.css`. Imported *after* makepad's
     // `link::theme::*` so a name collision would resolve in our favour.
@@ -261,6 +262,7 @@ live_design! {
                 align: {y: 1.0}
 
                 sender = <Label> {
+                    padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                     width: Fill
                     draw_text: { text_style: <THEME_FONT_BOLD> { font_size: 10.5, line_spacing: 1.0 } }
                 }
@@ -273,6 +275,7 @@ live_design! {
                 }
             }
             body = <Label> {
+                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                 width: Fill
                 draw_text: {
                     color: (COLOR_ON_CONTAINER)
@@ -302,6 +305,7 @@ live_design! {
             flow: Down
 
             body = <Label> {
+                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                 width: Fill
                 draw_text: {
                     color: (COLOR_ON_CONTAINER)
@@ -386,6 +390,7 @@ live_design! {
                     align: {y: 1.0}
 
                     sender = <Label> {
+                        padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                         width: Fill
                         draw_text: { text_style: <THEME_FONT_BOLD> { font_size: 10.5, line_spacing: 1.0 } }
                     }
@@ -398,6 +403,7 @@ live_design! {
                     }
                 }
                 body = <Label> {
+                    padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                     width: Fill
                     draw_text: {
                         color: (COLOR_ON_CONTAINER)
@@ -1081,6 +1087,7 @@ live_design! {
                         flow: Down, spacing: 2.0
 
                         room_title = <Label> {
+                            padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                             width: Fill
                             flow: Right
                             text: "Select a room"
@@ -1109,6 +1116,7 @@ live_design! {
                             visible: false
                             width: Fill, height: Fit
                             room_topic = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 flow: Right
                                 draw_text: {
@@ -1636,30 +1644,33 @@ live_design! {
                                     text_style: <THEME_FONT_BOLD> { font_size: 13.0 }
                                 }
                             }
-                            // The fill's width places the knob; both are
-                            // set by `show_scale`.
+                            // One quad that draws track, fill and knob
+                            // from its own width, so it stays right when
+                            // the dialog narrows. Sizing child views in
+                            // pixels from Rust left the knob off the end
+                            // in a small window.
                             scale_slider = <View> {
                                 width: Fill, height: 28.0
-                                flow: Right
-                                align: {y: 0.5}
                                 cursor: Hand
-
-                                scale_fill = <View> {
-                                    width: 0.0, height: 6.0
-                                    show_bg: true
-                                    draw_bg: { color: (COLOR_PRIMARY_MAIN) }
-                                }
-                                scale_knob = <RoundedView> {
-                                    width: (SLIDER_KNOB), height: 22.0
-                                    draw_bg: {
-                                        border_radius: 2.0
-                                        color: (COLOR_ON_CONTAINER)
+                                show_bg: true
+                                draw_bg: {
+                                    instance fraction: 0.5
+                                    uniform knob_width: (SLIDER_KNOB)
+                                    uniform fill_color: (COLOR_PRIMARY_MAIN)
+                                    uniform rest_color: (COLOR_SURFACE_CONTAINER_ACTIVE)
+                                    uniform knob_color: (COLOR_ON_CONTAINER)
+                                    fn pixel(self) -> vec4 {
+                                        let sdf = Sdf2d::viewport(self.pos * self.rect_size);
+                                        let x = (self.rect_size.x - self.knob_width) * self.fraction;
+                                        let y = self.rect_size.y * 0.5;
+                                        sdf.rect(0.0, y - 3.0, x, 6.0);
+                                        sdf.fill(self.fill_color);
+                                        sdf.rect(x, y - 3.0, self.rect_size.x - x, 6.0);
+                                        sdf.fill(self.rest_color);
+                                        sdf.box(x, y - 11.0, self.knob_width, 22.0, 2.0);
+                                        sdf.fill(self.knob_color);
+                                        return sdf.result;
                                     }
-                                }
-                                scale_rest = <View> {
-                                    width: Fill, height: 6.0
-                                    show_bg: true
-                                    draw_bg: { color: (COLOR_SURFACE_CONTAINER_ACTIVE) }
                                 }
                             }
                             scale_reset = <MxButton> { text: "Reset to x1.00" }
@@ -2309,14 +2320,18 @@ fn pane_layout(window_width: f64, lobby: Option<f64>, members: Option<f64>) -> P
 }
 
 /// The room list's preference after its border is dragged to `x`: its
-/// width, or `None` once it is narrower than its minimum.
+/// width, held at the minimum down to `LOBBY_SHUT_WIDTH`, or `None` below
+/// that.
 fn dragged_lobby_width(x: f64, window_width: f64, members_width: f64) -> Option<f64> {
     let width = x - RAIL_WIDTH - PANE_SEPARATOR_WIDTH;
-    if width < LOBBY_MIN_WIDTH {
+    if width < LOBBY_SHUT_WIDTH {
         return None;
     }
     let most = window_width - RAIL_WIDTH - members_width - TIMELINE_MIN_WIDTH;
-    Some(width.min(most.clamp(LOBBY_MIN_WIDTH, LOBBY_MAX_WIDTH)))
+    Some(width.clamp(
+        LOBBY_MIN_WIDTH,
+        most.clamp(LOBBY_MIN_WIDTH, LOBBY_MAX_WIDTH),
+    ))
 }
 
 /// The People column's width after its border is dragged to `x`. It stops
@@ -2469,7 +2484,9 @@ impl HomeScreen {
                 .apply_over(cx, live! { width: (layout.members_width) });
         }
 
-        // Each grab zone is centred on its 1px line.
+        // The room list's grab zone is centred on its 1px line. The People
+        // one starts at its line: the timeline's scroll bar is just left
+        // of it.
         let centred = |line: f64| line + PANE_SEPARATOR_WIDTH / 2.0 - SPLITTER_GRAB / 2.0;
         let lobby_line = if layout.lobby_width > 0.0 {
             RAIL_WIDTH + PANE_SEPARATOR_WIDTH + layout.lobby_width
@@ -2483,7 +2500,7 @@ impl HomeScreen {
         members_splitter.set_visible(cx, layout.members_width > 0.0);
         if layout.members_width > 0.0 {
             let line = window_width - layout.members_width - PANE_SEPARATOR_WIDTH;
-            members_splitter.apply_over(cx, live! { margin: {left: (centred(line))} });
+            members_splitter.apply_over(cx, live! { margin: {left: (line)} });
         }
 
         // In a narrow timeline the not-yet-built header buttons give their
@@ -2658,19 +2675,13 @@ impl HomeScreen {
         self.view
             .label(id!(appearance_page.scale_value))
             .set_text(cx, &format!("x{scale:.2}"));
-        let slider = self.view.widget(id!(appearance_page.scale_slider));
-        let track = slider.area().rect(cx).size.x;
-        // Before the slider's first draw there is no width to divide;
-        // this is the dialog's usual content width.
-        let track = if track > 0.0 { track } else { 340.0 };
         let fraction = (scale - settings::SCALE_MIN) / (settings::SCALE_MAX - settings::SCALE_MIN);
-        let fill = (track - SLIDER_KNOB).max(0.0) * fraction;
         self.view
-            .view(id!(appearance_page.scale_slider.scale_fill))
-            .apply_over(cx, live! { width: (fill) });
+            .view(id!(appearance_page.scale_slider))
+            .apply_over(cx, live! { draw_bg: { fraction: (fraction) } });
     }
 
-    fn set_scale(&mut self, cx: &mut Cx, scale: f64) {
+    pub(crate) fn set_scale(&mut self, cx: &mut Cx, scale: f64) {
         self.dragged_scale = None;
         self.prefs.scale = settings::snap_scale(scale);
         self.save_prefs();
@@ -5141,12 +5152,27 @@ mod tests {
 
     #[test]
     fn dragging_the_room_list_below_its_minimum_shuts_it() {
-        assert_eq!(dragged_lobby_width(200.0, 1600.0, 0.0), None);
+        // Shut below 110px; held at the minimum from there up to it.
+        assert_eq!(dragged_lobby_width(176.0, 1600.0, 0.0), None);
+        assert_eq!(
+            dragged_lobby_width(177.0, 1600.0, 0.0),
+            Some(LOBBY_MIN_WIDTH)
+        );
+        assert_eq!(
+            dragged_lobby_width(200.0, 1600.0, 0.0),
+            Some(LOBBY_MIN_WIDTH)
+        );
         assert_eq!(dragged_lobby_width(367.0, 1600.0, 0.0), Some(300.0));
         assert_eq!(
             dragged_lobby_width(1500.0, 1600.0, 0.0),
             Some(LOBBY_MAX_WIDTH)
         );
+    }
+
+    #[test]
+    fn every_language_has_a_slot_beside_system() {
+        // Strictly fewer: the first slot is System.
+        assert!(i18n::languages().count() < LANGUAGE_SLOTS.len());
     }
 
     #[test]

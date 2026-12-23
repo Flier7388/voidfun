@@ -1086,10 +1086,9 @@ live_design! {
                         width: Fill, height: Fit
                         flow: Down, spacing: 2.0
 
-                        room_title = <Label> {
+                        room_title = <MxEllipsisLabel> {
                             padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
-                            width: Fill
-                            flow: Right
+                            width: Fill, height: Fit
                             text: "Select a room"
                             draw_text: {
                                 // `.room__name` inherits the body colour
@@ -1108,17 +1107,15 @@ live_design! {
                         // wrapper removes the row from the Down flow entirely,
                         // so a topicless room keeps the header at name height.
                         //
-                        // `flow: Right` on the label turns off word wrap, so a
-                        // long topic stays on one clipped line instead of
-                        // wrapping into the timeline below. The label's own
-                        // `clip_x` keeps it inside the header width.
+                        // Both header lines are `MxEllipsisLabel`: one line
+                        // each, cut with an ellipsis, never wrapped into the
+                        // timeline below.
                         room_topic_row = <View> {
                             visible: false
                             width: Fill, height: Fit
-                            room_topic = <Label> {
+                            room_topic = <MxEllipsisLabel> {
                                 padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
-                                width: Fill
-                                flow: Right
+                                width: Fill, height: Fit
                                 draw_text: {
                                     color: (COLOR_ON_CONTAINER_DIM)
                                     text_style: { font_size: 10.0 }
@@ -1556,6 +1553,7 @@ live_design! {
                             align: {y: 0.5}
 
                             settings_heading = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 text: "Account"
                                 draw_text: {
@@ -1608,6 +1606,7 @@ live_design! {
                                 }
                             }
                             settings_name = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 draw_text: {
                                     color: (COLOR_ON_CONTAINER)
@@ -1615,6 +1614,7 @@ live_design! {
                                 }
                             }
                             settings_user_id = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 draw_text: {
                                     color: (COLOR_ON_CONTAINER_DIM)
@@ -1630,6 +1630,7 @@ live_design! {
                             padding: {top: 8.0, right: 8.0}
 
                             scale_title = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 width: Fill
                                 text: "Interface scale"
                                 draw_text: {
@@ -1638,6 +1639,7 @@ live_design! {
                                 }
                             }
                             scale_value = <Label> {
+                                padding: {left: 0.0, right: 3.0, top: 3.0, bottom: 3.0}
                                 text: "x1.00"
                                 draw_text: {
                                     color: (COLOR_PRIMARY_MAIN)
@@ -2301,8 +2303,9 @@ fn pane_layout(window_width: f64, lobby: Option<f64>, members: Option<f64>) -> P
     if lobby_width > 0.0
         && free(lobby_width, members_width) - lobby_width - members_width < TIMELINE_FLOOR_WIDTH
     {
-        lobby_width = 0.0;
-        members_width = members.unwrap_or(0.0);
+        // Without the room list the People column is fitted afresh: it
+        // still gives way to the timeline down to its minimum.
+        return pane_layout(window_width, None, members);
     }
     if members_width > 0.0 {
         let room = free(lobby_width, members_width) - lobby_width;
@@ -2818,12 +2821,9 @@ impl HomeScreen {
             (Some(_), false) => trf("composer.message_room", &name),
         };
         // The input wraps rather than clips, and its box holds one line:
-        // a hint that would not fit falls back to the short one.
-        let hint = if fits_composer(&hint, self.layout.timeline_width) {
-            hint
-        } else {
-            tr("composer.message")
-        };
+        // a hint that would not fit falls back to the short one, and to
+        // none at all if even that is too long.
+        let hint = composer_hint(hint, tr("composer.message"), self.layout.timeline_width);
         self.view
             .text_input(id!(panes.room_view.composer.message_input))
             .set_empty_text(cx, hint);
@@ -3434,10 +3434,10 @@ impl HomeScreen {
         // the empty second line this helper exists to prevent.
         let topic = topic.filter(|topic| !topic.trim().is_empty());
         self.view
-            .label(id!(panes.room_view.room_header.room_title))
+            .widget(id!(panes.room_view.room_header.room_title))
             .set_text(cx, name);
         self.view
-            .label(id!(panes.room_view.room_header.room_topic_row.room_topic))
+            .widget(id!(panes.room_view.room_header.room_topic_row.room_topic))
             .set_text(cx, topic.unwrap_or_default());
         self.view
             .view(id!(panes.room_view.room_header.room_topic_row))
@@ -4198,6 +4198,14 @@ fn fits_composer(hint: &str, timeline_width: f64) -> bool {
     const GLYPH: f64 = 8.5;
     const FURNITURE: f64 = 190.0;
     hint.chars().count() as f64 * GLYPH <= timeline_width - FURNITURE
+}
+
+/// The first of `full` and `short` that fits the composer, else nothing.
+fn composer_hint(full: String, short: String, timeline_width: f64) -> String {
+    [full, short]
+        .into_iter()
+        .find(|hint| fits_composer(hint, timeline_width))
+        .unwrap_or_default()
 }
 
 /// Hidden height under the viewport, about one message, within which a
@@ -5147,7 +5155,16 @@ mod tests {
         // 1024px at x2.00.
         let layout = pane_layout(512.0, Some(290.0), Some(266.0));
         assert_eq!(layout.lobby_width, 0.0);
-        assert!(layout.members_width > 0.0 && layout.timeline_width >= 200.0);
+        assert_eq!(layout.members_width, MEMBERS_MIN_WIDTH);
+        assert_eq!(layout.timeline_width, 512.0 - 66.0 - 2.0 - 200.0);
+    }
+
+    #[test]
+    fn a_composer_hint_that_does_not_fit_is_left_out() {
+        let hint = |width| composer_hint("Message #a-long-room".into(), "Message".into(), width);
+        assert_eq!(hint(600.0), "Message #a-long-room");
+        assert_eq!(hint(300.0), "Message");
+        assert_eq!(hint(244.0), "");
     }
 
     #[test]

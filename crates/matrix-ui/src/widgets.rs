@@ -52,6 +52,19 @@ live_design! {
         }
     }
 
+    pub MxEllipsisLabelBase = {{MxEllipsisLabel}} {}
+    // One line of text, cut with an ellipsis where it would not fit.
+    pub MxEllipsisLabel = <MxEllipsisLabelBase> {
+        width: Fill, height: Fit,
+        padding: <THEME_MSPACE_1> {}
+        draw_text: {
+            color: (THEME_COLOR_LABEL_OUTER),
+            text_style: <THEME_FONT_REGULAR> {
+                line_spacing: (THEME_FONT_WDGT_LINE_SPACING),
+            },
+        }
+    }
+
     // The app's standard button: flat, rounded, surface-coloured.
     pub MxButton = <Button> {
         padding: {left: 14.0, right: 14.0, top: 7.0, bottom: 7.0}
@@ -148,5 +161,84 @@ live_design! {
             color_empty: (COLOR_ON_CONTAINER_FAINT)
             color_empty_hover: (COLOR_ON_CONTAINER_DIM)
         }
+    }
+}
+
+/// A one-line label that ends in an ellipsis when its text does not fit.
+/// makepad's `Label` can only wrap or clip through the middle of a glyph.
+#[derive(Live, LiveHook, Widget)]
+pub struct MxEllipsisLabel {
+    #[redraw]
+    #[live]
+    draw_text: DrawText,
+    #[walk]
+    walk: Walk,
+    #[live]
+    padding: Padding,
+    #[live]
+    text: ArcStringMut,
+    #[rust]
+    area: Area,
+}
+
+impl Widget for MxEllipsisLabel {
+    fn draw_walk(&mut self, cx: &mut Cx2d, _scope: &mut Scope, walk: Walk) -> DrawStep {
+        let walk = walk.with_add_padding(self.padding);
+        cx.begin_turtle(walk, Layout::default());
+        let width = cx.turtle().padded_rect().size.x;
+        let line = self.text.as_ref().replace('\n', " ");
+        let draw_text = &self.draw_text;
+        let shown = elide(&line, width, |text| {
+            let laidout = draw_text.layout(cx, 0.0, 0.0, None, false, Align::default(), text);
+            f64::from(laidout.size_in_lpxs.width * draw_text.font_scale)
+        });
+        // An empty string draws nothing, not even its line box.
+        let shown = if shown.is_empty() { " " } else { &shown };
+        self.draw_text.draw_walk(cx, walk, Align::default(), shown);
+        cx.end_turtle_with_area(&mut self.area);
+        DrawStep::done()
+    }
+
+    fn text(&self) -> String {
+        self.text.as_ref().to_string()
+    }
+
+    fn set_text(&mut self, cx: &mut Cx, v: &str) {
+        self.text.as_mut_empty().push_str(v);
+        self.redraw(cx);
+    }
+}
+
+/// `text` if it is no wider than `width`, else its longest beginning that
+/// fits with an ellipsis after it; nothing if not even that does.
+fn elide(text: &str, width: f64, mut measure: impl FnMut(&str) -> f64) -> String {
+    if measure(text) <= width {
+        return text.to_owned();
+    }
+    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    let cut = |end: usize| format!("{}\u{2026}", text[..end].trim_end());
+    // Longer beginnings are wider, so the ones that fit come first.
+    let fitting = ends.partition_point(|&end| measure(&cut(end)) <= width);
+    match fitting.checked_sub(1) {
+        Some(last) => cut(ends[last]),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::elide;
+
+    fn ten_per_char(text: &str) -> f64 {
+        text.chars().count() as f64 * 10.0
+    }
+
+    #[test]
+    fn text_is_cut_with_an_ellipsis_only_when_too_wide() {
+        assert_eq!(elide("Комната", 70.0, ten_per_char), "Комната");
+        assert_eq!(elide("Комната", 69.0, ten_per_char), "Комна\u{2026}");
+        assert_eq!(elide("ab cd", 40.0, ten_per_char), "ab\u{2026}");
+        assert_eq!(elide("abc", 10.0, ten_per_char), "\u{2026}");
+        assert_eq!(elide("abc", 9.0, ten_per_char), "");
     }
 }
